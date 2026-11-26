@@ -990,6 +990,12 @@
         renderBadges();
       }
 
+      function refreshMyAvatar() {
+        state.myCard.avatar =
+          state.myCard.photo ||
+          makePortrait(initialsOf(state.myCard.name), "#2C221B", "#E6B88A", "MY LIVE CARD");
+      }
+
       function escapeHtml(str) {
         return String(str || "")
           .replace(/&/g, "&amp;")
@@ -1107,13 +1113,57 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           interestedIn: Array.isArray(c.interestedIn) ? c.interestedIn.filter((x) => INTERESTED_OPTIONS.includes(x)) : [],
           intent: INTENTS.includes(c.intent) ? c.intent : INTENTS[0],
           spotCue: cleanStr(c.spotCue, 120),
-          prompt: cleanStr(c.prompt, 120)
+          prompt: cleanStr(c.prompt, 120),
+          photo: safePhoto(c.photo)
         };
       }
 
       function myCardPayload() {
         const { avatar, ...card } = state.myCard;
         return { ...card, guestId: GUEST_ID };
+      }
+
+      const PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+      function safePhoto(v) {
+        return typeof v === "string" && v.length < 80000 && PHOTO_RE.test(v) ? v : "";
+      }
+      function cardAvatar(card) {
+        return card.photo || livePortrait(card.name);
+      }
+
+      // Square-crop and shrink a picked photo so it stays small enough to sync live
+      function resizePhoto(file, size) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const side = Math.min(img.naturalWidth, img.naturalHeight);
+              const sx = (img.naturalWidth - side) / 2;
+              const sy = (img.naturalHeight - side) / 2;
+              const canvas = document.createElement("canvas");
+              canvas.width = size;
+              canvas.height = size;
+              canvas.getContext("2d").drawImage(img, sx, sy, side, side, 0, 0, size, size);
+              let q = 0.8;
+              let data = canvas.toDataURL("image/jpeg", q);
+              while (data.length > 60000 && q > 0.35) {
+                q -= 0.1;
+                data = canvas.toDataURL("image/jpeg", q);
+              }
+              resolve(data);
+            } catch (e) {
+              reject(e);
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error("That file isn't an image this browser can read"));
+          };
+          img.src = url;
+        });
       }
 
       function formatAgo(ts) {
@@ -1135,7 +1185,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           activeAgo: formatAgo(ts),
           preMatched: false,
           icebreaker: card.prompt,
-          avatar: livePortrait(card.name)
+          avatar: cardAvatar(card)
         };
       }
 
@@ -1517,7 +1567,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
             distance: "Live in room",
             note: cleanStr(p.note, 160) || "Sent you a Cue from across the room.",
             icebreaker: card.prompt,
-            avatar: livePortrait(card.name)
+            avatar: cardAvatar(card)
           });
           SoundEngine.playTap("cue");
           saveState(false);
@@ -1533,7 +1583,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           const startedAt = Number(p.startedAt) || Date.now();
           const expiresAt = Number(p.expiresAt) || startedAt + 15 * 60 * 1000;
           activateGreenlight(
-            { ...card, id: "live-" + from, guestId: from, live: true, distance: "Live in room", icebreaker: card.prompt, avatar: livePortrait(card.name) },
+            { ...card, id: "live-" + from, guestId: from, live: true, distance: "Live in room", icebreaker: card.prompt, avatar: cardAvatar(card) },
             { id: cleanStr(p.greenlightId, 64), startedAt, expiresAt, live: true, peerGuestId: from, guestA: from, guestB: GUEST_ID }
           );
           refreshMainFor(["discover", "inbox"]);
@@ -2051,16 +2101,24 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
             <!-- Live Preview -->
             <div class="p-3.5 rounded-3xl bg-[#1E1611] border border-[#E6B88A]/25 space-y-2">
               <div class="flex items-center gap-3">
-                <img src="${m.avatar}" alt="${escapeHtml(m.name)}" class="w-12 h-12 rounded-2xl object-cover shrink-0" />
+                <label for="my-photo-input" class="relative shrink-0 cursor-pointer" title="Change profile photo">
+                  <img src="${m.avatar}" alt="${escapeHtml(m.name)}" class="w-16 h-16 rounded-2xl object-cover" />
+                  <span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#E6B88A] text-[#0D0A09] text-[13px] font-bold flex items-center justify-center border-2 border-[#1E1611]">+</span>
+                </label>
+                <input id="my-photo-input" type="file" accept="image/*" class="hidden" />
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center justify-between gap-2">
-                    <p class="text-sm font-bold text-amber-50 truncate">${escapeHtml(m.name)}, ${m.age}</p>
+                    <p id="my-preview-name" class="text-sm font-bold text-amber-50 truncate">${escapeHtml(m.name)}, ${m.age}</p>
                     <span class="px-2 py-0.5 rounded-full bg-[#E6B88A]/20 text-[#E6B88A] text-[10px] font-bold">${escapeHtml(m.intent)}</span>
                   </div>
                   <p class="text-[11px] text-amber-200/70 truncate">${escapeHtml(m.gender)} · Interested in ${escapeHtml((m.interestedIn || []).join(" & ") || "Any")}</p>
                 </div>
               </div>
               <p class="text-xs text-amber-100/90 bg-[#271C16] p-2.5 rounded-2xl">${escapeHtml(m.spotCue)}</p>
+              <div class="flex gap-2">
+                <label for="my-photo-input" class="flex-1 text-center py-2 rounded-xl bg-[#271C16] hover:bg-[#30231B] border border-amber-200/12 text-[11px] font-semibold text-[#E6B88A] cursor-pointer">${m.photo ? "Change photo" : "Upload photo"}</label>
+                ${m.photo ? `<button type="button" id="remove-photo-btn" class="px-3 py-2 rounded-xl bg-[#271C16] hover:bg-rose-950/50 border border-amber-200/12 text-[11px] font-semibold text-amber-200/80">Remove</button>` : ""}
+              </div>
             </div>
 
             <!-- Editable Fields -->
@@ -2699,6 +2757,14 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           renderMainStage();
           return;
         }
+        if (target.id === "remove-photo-btn") {
+          delete state.myCard.photo;
+          refreshMyAvatar();
+          saveState(true);
+          renderMainStage();
+          showToast("Photo removed");
+          return;
+        }
         if (target.id === "save-my-card-btn") {
           const nameEl = document.getElementById("my-name-input");
           const ageEl = document.getElementById("my-age-input");
@@ -2713,12 +2779,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           }
           if (spotEl && spotEl.value.trim()) state.myCard.spotCue = spotEl.value.trim();
           if (promptEl && promptEl.value.trim()) state.myCard.prompt = promptEl.value.trim();
-          state.myCard.avatar = makePortrait(
-            state.myCard.name.slice(0, 2).toUpperCase() || "ME",
-            "#2C221B",
-            "#E6B88A",
-            "MY LIVE CARD"
-          );
+          refreshMyAvatar();
           SoundEngine.playTap("cue");
           saveState(true);
           renderMainStage();
@@ -2739,6 +2800,21 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           saveState(false);
           renderFilterSheet();
           renderHeaderAndBadges();
+        }
+
+        if (el.id === "my-name-input" || el.id === "my-age-input" || el.id === "my-spot-input" || el.id === "my-prompt-input") {
+          const v = el.value.trim();
+          if (el.id === "my-name-input" && v) state.myCard.name = v.slice(0, 24);
+          if (el.id === "my-age-input") {
+            const a = parseInt(v, 10);
+            if (!Number.isNaN(a) && a >= 18 && a <= 99) state.myCard.age = a;
+          }
+          if (el.id === "my-spot-input" && v) state.myCard.spotCue = v.slice(0, 120);
+          if (el.id === "my-prompt-input" && v) state.myCard.prompt = v.slice(0, 120);
+          if (el.id === "my-name-input") refreshMyAvatar();
+          const prev = document.getElementById("my-preview-name");
+          if (prev) prev.textContent = `${state.myCard.name}, ${state.myCard.age}`;
+          saveState(true);
         }
 
         if (el.id === "sound-vol-slider") {
@@ -2762,6 +2838,20 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           state.filters.requireIntentMatch = Boolean(el.checked);
           saveState(false);
           renderFilterSheet();
+        }
+        if (el.id === "my-photo-input" && el.files && el.files[0]) {
+          const file = el.files[0];
+          showToast("Processing photo…");
+          resizePhoto(file, 256)
+            .then((data) => {
+              state.myCard.photo = data;
+              refreshMyAvatar();
+              saveState(true);
+              renderMainStage();
+              showToast("Profile photo updated");
+            })
+            .catch((e) => showToast((e && e.message) || "Couldn't use that photo"));
+          el.value = "";
         }
         if (el.id === "live-demo-toggle") {
           state.showDemo = Boolean(el.checked);
