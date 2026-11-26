@@ -1,0 +1,2925 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#140F0C" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Cue" />
+  <title>Cue — Real-Time In-Venue Connection App</title>
+  <link id="cue-manifest-link" rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Cue%22%2C%22short_name%22%3A%22Cue%22%2C%22display%22%3A%22standalone%22%7D" />
+  <link id="cue-apple-icon" rel="apple-touch-icon" href="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%20180%20180%27%3E%3Crect%20width%3D%27180%27%20height%3D%27180%27%20rx%3D%2742%27%20fill%3D%27%23140F0C%27/%3E%3Ccircle%20cx%3D%2790%27%20cy%3D%2790%27%20r%3D%2752%27%20fill%3D%27none%27%20stroke%3D%27%23E6B88A%27%20stroke-width%3D%278%27/%3E%3Ccircle%20cx%3D%2790%27%20cy%3D%2790%27%20r%3D%2718%27%20fill%3D%27%2334D399%27/%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    if (window.tailwind) {
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ["Inter", "system-ui", "sans-serif"],
+              serif: ["Fraunces", "Georgia", "serif"]
+            },
+            colors: {
+              obsidian: "#0D0A09",
+              espresso: "#17110E",
+              roast: "#231914",
+              champagne: "#E6B88A",
+              amberline: "#C99666"
+            }
+          }
+        }
+      };
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      font-family: "Inter", system-ui, sans-serif;
+      background:
+        radial-gradient(circle at top left, rgba(230, 184, 138, 0.12), transparent 42%),
+        radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.08), transparent 45%),
+        #0D0A09;
+      color: #F7EFE6;
+    }
+
+    .font-display {
+      font-family: "Fraunces", Georgia, serif;
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    @keyframes pulseRing {
+      0% {
+        transform: scale(0.85);
+        opacity: 0.75;
+      }
+      100% {
+        transform: scale(1.65);
+        opacity: 0;
+      }
+    }
+
+    .sound-ring {
+      animation: pulseRing 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    }
+
+    @keyframes floatIn {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .animate-float-in {
+      animation: floatIn 0.24s ease-out both;
+    }
+
+    /* Custom dual-range slider styling */
+    input[type="range"].cue-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"].cue-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #E6B88A;
+      border: 2px solid #0D0A09;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    }
+    input[type="range"].cue-slider::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #E6B88A;
+      border: 2px solid #0D0A09;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    }
+  </style>
+</head>
+<body class="flex items-center justify-center p-0 sm:p-4 overflow-x-hidden">
+  <!-- Main Mobile Shell -->
+  <div
+    id="phone-shell"
+    class="relative w-full max-w-[430px] h-[100dvh] sm:h-[840px] sm:max-h-[94dvh] bg-[#140F0C] sm:rounded-[36px] sm:border sm:border-amber-200/15 shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden"
+  >
+    <!-- Top Header -->
+    <header class="shrink-0 px-4 pt-3 pb-2.5 bg-[#140F0C]/95 backdrop-blur border-b border-amber-200/10 flex items-center justify-between gap-2 z-20">
+      <button
+        type="button"
+        id="venue-switcher-btn"
+        class="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-2xl px-2.5 py-2 bg-[#211813] hover:bg-[#2A1F18] border border-amber-200/12 transition active:scale-[0.99]"
+        title="Switch venue or availability"
+      >
+        <span class="relative flex h-2.5 w-2.5 shrink-0">
+          <span id="availability-ping" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+          <span id="availability-dot" class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5">
+            <span id="header-venue-name" class="text-xs font-semibold text-amber-50 truncate">Kōhī &amp; Co. Roasters</span>
+            <span class="text-[10px] text-amber-200/50">▾</span>
+          </div>
+          <p id="header-venue-sub" class="text-[11px] text-amber-200/65 truncate">Open to approach · 7 in room</p>
+        </div>
+      </button>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          id="open-live-btn"
+          class="flex items-center gap-1.5 px-2.5 py-2.5 rounded-2xl bg-[#211813] hover:bg-[#2A1F18] border border-amber-200/12 text-amber-100 transition active:scale-95"
+          aria-label="Live Sync"
+          title="Live Room Sync"
+        >
+          <span id="live-pill-dot" class="w-2 h-2 rounded-full bg-amber-300/70"></span>
+          <span id="live-pill-label" class="text-[10px] font-semibold leading-none">Local</span>
+        </button>
+
+        <button
+          type="button"
+          id="open-filters-btn"
+          class="p-2.5 rounded-2xl bg-[#211813] hover:bg-[#2A1F18] border border-amber-200/12 text-amber-100 transition active:scale-95 relative"
+          aria-label="Room Filters"
+          title="Room Filters"
+        >
+          <!-- Sliders SVG -->
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+          <span id="filter-active-dot" class="hidden absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E6B88A]"></span>
+        </button>
+
+        <button
+          type="button"
+          id="open-sound-btn"
+          class="p-2.5 rounded-2xl bg-[#211813] hover:bg-[#2A1F18] border border-amber-200/12 text-amber-100 transition active:scale-95"
+          aria-label="Sound Settings"
+          title="Greenlight Sound"
+        >
+          <!-- Speaker SVG -->
+          <svg id="header-sound-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Scrollable Main Stage -->
+    <main id="main-stage" class="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3"></main>
+
+    <!-- Bottom Navigation Bar (4 clean tabs) -->
+    <nav class="shrink-0 px-2 py-2 bg-[#140F0C]/95 backdrop-blur border-t border-amber-200/10 grid grid-cols-4 gap-1 z-20">
+      <button type="button" data-tab="discover" class="nav-tab flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition text-xs font-medium">
+        <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+        </svg>
+        <span>Discover</span>
+      </button>
+
+      <button type="button" data-tab="inbox" class="nav-tab relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition text-xs font-medium">
+        <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 12h-6l-2 3h-4l-2-3H2"></path>
+          <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+        </svg>
+        <span>Inbox</span>
+        <span id="inbox-badge" class="hidden absolute top-1 right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E6B88A] text-[#0D0A09] text-[10px] font-bold flex items-center justify-center">0</span>
+      </button>
+
+      <button type="button" data-tab="greenlight" class="nav-tab relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition text-xs font-medium">
+        <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="m9 12 2 2 4-4"></path>
+        </svg>
+        <span>Pass</span>
+        <span id="pass-badge" class="hidden absolute top-1 right-3 w-2 h-2 rounded-full bg-emerald-400"></span>
+      </button>
+
+      <button type="button" data-tab="profile" class="nav-tab flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition text-xs font-medium">
+        <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+        <span>My Card</span>
+      </button>
+    </nav>
+
+    <!-- Venue Switcher Sheet -->
+    <div id="venue-sheet" class="hidden absolute inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-end">
+      <div class="w-full rounded-t-3xl bg-[#1A130F] border-t border-amber-200/15 p-4 space-y-3 max-h-[82%] overflow-y-auto animate-float-in">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-amber-200/55 font-semibold">Live Venue</p>
+            <h2 class="font-display text-lg text-amber-50">Choose Room &amp; Presence</h2>
+          </div>
+          <button type="button" id="close-venue-sheet" class="px-3 py-1.5 rounded-xl bg-[#261C16] text-xs text-amber-100 hover:bg-[#32251D]">Done</button>
+        </div>
+
+        <div class="flex items-center justify-between p-3 rounded-2xl bg-[#231914] border border-amber-200/10">
+          <div>
+            <p class="text-sm font-medium text-amber-50">Open to Approach</p>
+            <p class="text-xs text-amber-200/60">Toggle off to go discreetly invisible</p>
+          </div>
+          <button
+            type="button"
+            id="toggle-available-btn"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition border"
+          ></button>
+        </div>
+
+        <div id="venue-list" class="space-y-2"></div>
+      </div>
+    </div>
+
+    <!-- Filters & Mutual Shield Sheet -->
+    <div id="filters-sheet" class="hidden absolute inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-end">
+      <div class="w-full rounded-t-3xl bg-[#1A130F] border-t border-amber-200/15 p-4 space-y-4 max-h-[86%] overflow-y-auto animate-float-in">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-amber-200/55 font-semibold">Mutual Shield</p>
+            <h2 class="font-display text-lg text-amber-50">Room Filters</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" id="reset-filters-btn" class="px-2.5 py-1.5 rounded-xl bg-[#231914] text-xs text-amber-200/75 hover:text-amber-50">Reset</button>
+            <button type="button" id="close-filters-sheet" class="px-3 py-1.5 rounded-xl bg-[#E6B88A] text-[#0D0A09] text-xs font-semibold">Apply</button>
+          </div>
+        </div>
+
+        <!-- Age Range -->
+        <div class="p-3.5 rounded-2xl bg-[#231914] border border-amber-200/10 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium text-amber-100">Age Range</span>
+            <span id="filter-age-readout" class="font-semibold text-[#E6B88A]">21 – 38</span>
+          </div>
+          <div class="space-y-2">
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-amber-200/60 w-9">Min</span>
+              <input id="age-min-input" type="range" min="18" max="55" value="21" class="cue-slider w-full" />
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-amber-200/60 w-9">Max</span>
+              <input id="age-max-input" type="range" min="20" max="60" value="38" class="cue-slider w-full" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Gender Identity Filter -->
+        <div class="space-y-1.5">
+          <p class="text-xs font-medium text-amber-100">Show Gender</p>
+          <div id="filter-gender-chips" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- Interested In Filter -->
+        <div class="space-y-1.5">
+          <p class="text-xs font-medium text-amber-100">Interested In</p>
+          <div id="filter-interested-chips" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- Intent / Vibe Filter -->
+        <div class="space-y-1.5">
+          <p class="text-xs font-medium text-amber-100">Intent / Vibe</p>
+          <div id="filter-intent-chips" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <!-- Mutual Shield & Intent Match Toggles -->
+        <div class="p-3.5 rounded-2xl bg-[#231914] border border-emerald-400/20 space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <p class="text-xs font-semibold text-emerald-300">Mutual Visibility Shield</p>
+              <p class="text-[11px] text-amber-200/65">Quietly hides out-of-filter cues so nobody feels rejected in person</p>
+            </div>
+            <input id="shield-toggle-input" type="checkbox" checked class="w-4 h-4 accent-emerald-400 rounded cursor-pointer" />
+          </div>
+          <div class="flex items-center justify-between gap-3 pt-2 border-t border-amber-200/10">
+            <div>
+              <p class="text-xs font-medium text-amber-100">Require Exact Intent Match</p>
+              <p class="text-[11px] text-amber-200/60">Only match when Intent / Vibe aligns</p>
+            </div>
+            <input id="intent-match-input" type="checkbox" class="w-4 h-4 accent-[#E6B88A] rounded cursor-pointer" />
+          </div>
+        </div>
+
+        <p id="filter-room-count" class="text-center text-xs text-amber-200/70 pb-1"></p>
+      </div>
+    </div>
+
+    <!-- Sound Quick Popover -->
+    <div id="sound-popover" class="hidden absolute inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-start justify-end pt-14 pr-4">
+      <div class="w-72 rounded-3xl bg-[#1D1510] border border-amber-200/15 p-3.5 shadow-2xl space-y-3 animate-float-in">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-xs font-semibold text-amber-50">Greenlight Chime</p>
+            <p class="text-[11px] text-amber-200/60">Café-polite Web Audio</p>
+          </div>
+          <button type="button" id="close-sound-popover" class="text-xs text-amber-200/60 hover:text-amber-100 px-2 py-1 rounded-lg">✕</button>
+        </div>
+        <div id="sound-preset-list" class="space-y-1.5"></div>
+        <div class="space-y-1 pt-1">
+          <div class="flex justify-between text-[11px] text-amber-200/70">
+            <span>Volume</span>
+            <span id="sound-vol-label">55%</span>
+          </div>
+          <input id="sound-vol-slider" type="range" min="0" max="100" value="55" class="cue-slider w-full" />
+        </div>
+        <button type="button" id="preview-chime-btn" class="w-full py-2 rounded-xl bg-[#2B1F18] hover:bg-[#36271E] border border-amber-200/15 text-xs font-semibold text-[#E6B88A] transition">
+          ♫ Preview Chime
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Sync Sheet -->
+    <div id="live-sheet" class="hidden absolute inset-0 z-40 bg-black/70 backdrop-blur-xs flex items-end">
+      <div class="w-full rounded-t-3xl bg-[#1A130F] border-t border-amber-200/15 p-4 space-y-3 max-h-[90%] overflow-y-auto animate-float-in">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-amber-200/55 font-semibold">Real-Time Room</p>
+            <h2 class="font-display text-lg text-amber-50">Live Sync</h2>
+          </div>
+          <button type="button" id="close-live-sheet" class="px-3 py-1.5 rounded-xl bg-[#261C16] text-xs text-amber-100 hover:bg-[#32251D]">Done</button>
+        </div>
+
+        <div class="p-3 rounded-2xl bg-[#231914] border border-amber-200/10 space-y-1">
+          <div class="flex items-center gap-2">
+            <span id="live-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-300/70"></span>
+            <p id="live-status-text" class="text-xs font-semibold text-amber-50">Local / Multi-Tab Sync</p>
+          </div>
+          <p id="live-status-detail" class="text-[11px] text-amber-200/65 leading-relaxed"></p>
+          <p class="text-[10px] text-amber-200/45">This window's guest ID: <span id="live-guest-id" class="font-mono"></span></p>
+        </div>
+
+        <div class="space-y-2.5">
+          <div>
+            <label class="block text-[11px] text-amber-200/70 mb-1">Supabase Project URL</label>
+            <input id="live-url-input" type="url" autocomplete="off" spellcheck="false" placeholder="https://xyzcompany.supabase.co" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50 placeholder:text-amber-200/35" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-amber-200/70 mb-1">Publishable / Anon Key</label>
+            <input id="live-key-input" type="text" autocomplete="off" spellcheck="false" placeholder="sb_publishable_… or eyJhbGci…" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50 font-mono placeholder:text-amber-200/35" />
+          </div>
+          <div>
+            <label class="block text-[11px] text-amber-200/70 mb-1">Room Code (same on every device)</label>
+            <input id="live-room-input" type="text" autocomplete="off" spellcheck="false" maxlength="40" placeholder="kohi-demo-1" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50 font-mono placeholder:text-amber-200/35" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="live-local-btn" class="py-2.5 rounded-2xl bg-[#261C16] hover:bg-[#32251D] border border-amber-200/12 text-xs font-semibold text-amber-100">Use Local Only</button>
+          <button type="button" id="live-connect-btn" class="py-2.5 rounded-2xl bg-[#E6B88A] hover:bg-[#EFC69C] text-[#0D0A09] text-xs font-bold">Connect &amp; Broadcast</button>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#231914] border border-amber-200/10">
+          <div>
+            <p class="text-xs font-medium text-amber-100">Show Demo Guests</p>
+            <p class="text-[11px] text-amber-200/60">Turn off to see only real people in the room</p>
+          </div>
+          <input id="live-demo-toggle" type="checkbox" class="w-4 h-4 accent-[#E6B88A] rounded cursor-pointer" />
+        </div>
+
+        <div class="space-y-1.5">
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-amber-200/55">Live Guests In This Room</p>
+          <div id="live-roster-list" class="space-y-1.5"></div>
+        </div>
+
+        <details class="rounded-2xl bg-[#231914] border border-amber-200/10 p-3">
+          <summary class="text-xs font-semibold text-amber-100 cursor-pointer">Database schema (SQL)</summary>
+          <p class="text-[11px] text-amber-200/60 mt-2 mb-2">Paste into Supabase → SQL Editor → New query → Run.</p>
+          <textarea id="live-sql-text" readonly rows="6" class="w-full p-2 rounded-xl bg-[#140E0B] border border-amber-200/12 text-[10px] font-mono text-amber-100/90"></textarea>
+          <button type="button" id="live-copy-sql-btn" class="mt-2 w-full py-2 rounded-xl bg-[#2B1F18] hover:bg-[#36271E] border border-amber-200/15 text-xs font-semibold text-[#E6B88A]">Copy SQL</button>
+        </details>
+      </div>
+    </div>
+
+    <!-- Greenlight Celebration Overlay -->
+    <div id="greenlight-overlay" class="hidden absolute inset-0 z-50 bg-[#0A130F]/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
+      <div class="relative flex items-center justify-center mb-5">
+        <span class="sound-ring absolute w-24 h-24 rounded-full border border-emerald-400/50"></span>
+        <span class="sound-ring absolute w-24 h-24 rounded-full border border-emerald-300/30" style="animation-delay: 0.45s;"></span>
+        <div id="greenlight-avatar" class="w-24 h-24 rounded-full border-2 border-emerald-400 shadow-xl overflow-hidden bg-[#1A2620]"></div>
+      </div>
+
+      <span class="px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold tracking-wider uppercase mb-2">
+        It’s a Greenlight
+      </span>
+      <h2 id="greenlight-title" class="font-display text-2xl text-white mb-1">You &amp; Maya</h2>
+      <p id="greenlight-sub" class="text-xs text-emerald-100/75 max-w-xs mb-3"></p>
+
+      <div class="flex items-center gap-2 mb-5">
+        <span class="px-2.5 py-1 rounded-full bg-emerald-950/90 border border-emerald-400/25 text-[11px] text-emerald-200">
+          ♫ Sound cue played
+        </span>
+        <button type="button" id="replay-greenlight-sound" class="px-2.5 py-1 rounded-full bg-emerald-900/60 hover:bg-emerald-800/70 text-[11px] text-emerald-200 font-medium">
+          Replay
+        </button>
+      </div>
+
+      <div class="w-full max-w-xs space-y-2.5">
+        <button type="button" id="go-to-pass-btn" class="w-full py-3 rounded-2xl bg-emerald-400 hover:bg-emerald-300 text-[#06130D] text-sm font-bold shadow-lg transition">
+          Open 15-Min Greenlight Pass
+        </button>
+        <button type="button" id="dismiss-greenlight-btn" class="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-medium text-emerald-100 transition">
+          Keep Browsing
+        </button>
+      </div>
+    </div>
+
+    <!-- Non-intrusive Toast Banner -->
+    <div id="cue-toast" class="hidden pointer-events-none absolute bottom-20 left-1/2 -translate-x-1/2 z-50 w-[88%] max-w-xs rounded-2xl bg-[#241A14]/95 border border-[#E6B88A]/35 px-3.5 py-2.5 text-center text-xs font-medium text-amber-50 shadow-2xl"></div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // Safe storage wrapper for sandboxed / private browsing environments
+      const memoryStore = new Map();
+      const safeStorage = {
+        get(key) {
+          try {
+            return window.localStorage.getItem(key);
+          } catch (_e) {
+            return memoryStore.has(key) ? memoryStore.get(key) : null;
+          }
+        },
+        set(key, val) {
+          try {
+            window.localStorage.setItem(key, String(val));
+          } catch (_e) {
+            memoryStore.set(key, String(val));
+          }
+        }
+      };
+
+      // Each browser window/tab is its own guest (sessionStorage survives reloads of that tab only)
+      const GUEST_ID_KEY = "cue_guest_id_v1";
+      function getGuestId() {
+        let id = null;
+        try {
+          id = window.sessionStorage.getItem(GUEST_ID_KEY);
+        } catch (_e) {}
+        if (!id) {
+          id = "g-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+          try {
+            window.sessionStorage.setItem(GUEST_ID_KEY, id);
+          } catch (_e) {}
+        }
+        return id;
+      }
+      const GUEST_ID = getGuestId();
+
+      // Web Audio API café-friendly sound synthesizer (zero external audio files)
+      const SoundEngine = (() => {
+        let ctx = null;
+        function ensureContext() {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return null;
+          if (!ctx) {
+            ctx = new AudioCtx();
+          }
+          if (ctx.state === "suspended") {
+            ctx.resume().catch(() => {});
+          }
+          return ctx;
+        }
+
+        function playTone(freq, duration, type, delaySec, gainPeak) {
+          const ac = ensureContext();
+          if (!ac) return;
+          const vol = Math.max(0, Math.min(1, state.sound.volume / 100));
+          if (state.sound.preset === "silent" || vol <= 0.01) return;
+
+          const startAt = ac.currentTime + (delaySec || 0);
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = type || "sine";
+          osc.frequency.setValueAtTime(freq, startAt);
+
+          const peak = (gainPeak || 0.14) * vol;
+          gain.gain.setValueAtTime(0.0001, startAt);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), startAt + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+
+          osc.connect(gain);
+          gain.connect(ac.destination);
+          osc.start(startAt);
+          osc.stop(startAt + duration + 0.03);
+        }
+
+        return {
+          playGreenlight(overridePreset) {
+            const preset = overridePreset || state.sound.preset;
+            if (preset === "silent") return;
+            if (preset === "glass") {
+              playTone(880, 0.28, "sine", 0, 0.12);
+              playTone(1318.5, 0.36, "sine", 0.11, 0.1);
+            } else if (preset === "velvet") {
+              playTone(392, 0.25, "triangle", 0, 0.14);
+              playTone(493.88, 0.28, "triangle", 0.1, 0.12);
+              playTone(587.33, 0.4, "sine", 0.2, 0.12);
+            } else {
+              // Warm Marimba default
+              playTone(523.25, 0.22, "sine", 0, 0.14);
+              playTone(659.25, 0.24, "sine", 0.09, 0.13);
+              playTone(783.99, 0.36, "triangle", 0.18, 0.12);
+            }
+          },
+          playTap(kind) {
+            if (kind === "cue") {
+              playTone(587.33, 0.14, "sine", 0, 0.08);
+              playTone(783.99, 0.18, "sine", 0.07, 0.07);
+            } else if (kind === "pass") {
+              playTone(330, 0.12, "triangle", 0, 0.06);
+            } else {
+              playTone(659.25, 0.1, "sine", 0, 0.06);
+            }
+          }
+        };
+      })();
+
+      // Curated SVG portrait generator so portraits never fail to load
+      function makePortrait(initials, bgHex, accentHex, badgeText) {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 760">
+          <defs>
+            <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="${bgHex}"/>
+              <stop offset="100%" stop-color="#120D0A"/>
+            </linearGradient>
+          </defs>
+          <rect width="600" height="760" fill="url(#bg)"/>
+          <circle cx="300" cy="245" r="105" fill="${accentHex}" fill-opacity="0.24" stroke="${accentHex}" stroke-opacity="0.45" stroke-width="3"/>
+          <path d="M125 650 C125 480, 475 480, 475 650 Z" fill="${accentHex}" fill-opacity="0.2" stroke="${accentHex}" stroke-opacity="0.35" stroke-width="3"/>
+          <text x="300" y="272" text-anchor="middle" fill="#FFF8EE" font-family="Georgia, serif" font-size="78" font-weight="700">${initials}</text>
+          <text x="300" y="560" text-anchor="middle" fill="#F5E6D3" fill-opacity="0.72" font-family="Inter, sans-serif" font-size="22" letter-spacing="2">${badgeText}</text>
+        </svg>`;
+        return "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg);
+      }
+
+      const VENUES = [
+        {
+          id: "kohi",
+          name: "Kōhī & Co. Roasters",
+          neighborhood: "Specialty Pour-Over · Quiet Corners",
+          vibe: "Warm cedar tables, single-origin flights, low music"
+        },
+        {
+          id: "chapter",
+          name: "Chapter & Roast Bookshop",
+          neighborhood: "Independents & Espresso Bar",
+          vibe: "Sunlit reading nooks, cortados, bookish energy"
+        },
+        {
+          id: "velvet",
+          name: "Velvet Bean Lounge",
+          neighborhood: "Evening Espresso & Vinyl",
+          vibe: "Moody booths, late-night decaf, relaxed conversation"
+        }
+      ];
+
+      const INTENTS = ["Dating", "New Friends", "Creative Co-working"];
+      const GENDERS = ["Woman", "Man"];
+      const INTERESTED_OPTIONS = ["Man", "Woman"];
+
+      const INITIAL_PROFILES = [
+        {
+          id: "p-maya",
+          venueId: "kohi",
+          name: "Maya",
+          age: 27,
+          gender: "Woman",
+          interestedIn: ["Man"],
+          intent: "Dating",
+          distance: "~8m away",
+          activeAgo: "3m ago",
+          spotCue: "Window seat by the monstera · Olive linen overshirt · Cortado",
+          prompt: "Tell me your go-to coffee order before your drink gets cold.",
+          icebreaker: "Two cortados, zero small talk—what’s pulling you in today?",
+          preMatched: true,
+          avatar: makePortrait("M", "#3B281E", "#E6B88A", "WINDOW SEAT")
+        },
+        {
+          id: "p-clara",
+          venueId: "kohi",
+          name: "Clara",
+          age: 29,
+          gender: "Woman",
+          interestedIn: ["Man", "Woman"],
+          intent: "New Friends",
+          distance: "~11m away",
+          activeAgo: "5m ago",
+          spotCue: "High communal oak table · Cream knit · Iced oat latte",
+          prompt: "Best neighborhood spot in town that hasn't been ruined yet?",
+          icebreaker: "I have a half-finished book list—want to trade recommendations?",
+          preMatched: true,
+          avatar: makePortrait("C", "#2A362F", "#6EE7B7", "OAK TABLE")
+        },
+        {
+          id: "p-noah",
+          venueId: "kohi",
+          name: "Noah",
+          age: 31,
+          gender: "Man",
+          interestedIn: ["Woman"],
+          intent: "Creative Co-working",
+          distance: "~6m away",
+          activeAgo: "2m ago",
+          spotCue: "Back brick booth · Charcoal jacket · V60 pour-over",
+          prompt: "Working on a passion project or pretending to answer emails?",
+          icebreaker: "I’m wrapping a sprint in 10 minutes—down for a quick coffee break?",
+          preMatched: false,
+          avatar: makePortrait("N", "#242B3D", "#93C5FD", "BRICK BOOTH")
+        },
+        {
+          id: "p-sora",
+          venueId: "kohi",
+          name: "Sora",
+          age: 25,
+          gender: "Woman",
+          interestedIn: ["Man"],
+          intent: "Dating",
+          distance: "~14m away",
+          activeAgo: "7m ago",
+          spotCue: "Near the pastry counter · Terracotta tote · Flat white",
+          prompt: "Morning person by accident or genuinely wide awake right now?",
+          icebreaker: "That almond croissant looks suspiciously good—share your verdict?",
+          preMatched: false,
+          avatar: makePortrait("S", "#3E2328", "#FDA4AF", "PASTRY BAR")
+        },
+        {
+          id: "p-elena",
+          venueId: "chapter",
+          name: "Elena",
+          age: 28,
+          gender: "Woman",
+          interestedIn: ["Man"],
+          intent: "Dating",
+          distance: "~7m away",
+          activeAgo: "2m ago",
+          spotCue: "Art & Design aisle bench · Navy trench · Cappuccino",
+          prompt: "Last book or essay that genuinely changed how you think?",
+          icebreaker: "I spotted two great art books over here—what caught your eye?",
+          preMatched: true,
+          avatar: makePortrait("E", "#2B2438", "#C4B5FD", "ART AISLE")
+        },
+        {
+          id: "p-julian",
+          venueId: "chapter",
+          name: "Julian",
+          age: 33,
+          gender: "Man",
+          interestedIn: ["Woman"],
+          intent: "New Friends",
+          distance: "~10m away",
+          activeAgo: "6m ago",
+          spotCue: "Reading lamp corner · Forest overshirt · Espresso tonic",
+          prompt: "Fiction you read in one sitting or nonfiction you keep underlining?",
+          icebreaker: "Espresso tonic: genius summer drink or questionable choice?",
+          preMatched: false,
+          avatar: makePortrait("J", "#1F302A", "#34D399", "READING NOOK")
+        },
+        {
+          id: "p-sienna",
+          venueId: "velvet",
+          name: "Sienna",
+          age: 30,
+          gender: "Woman",
+          interestedIn: ["Man"],
+          intent: "Dating",
+          distance: "~5m away",
+          activeAgo: "1m ago",
+          spotCue: "Left velvet banquette · Black silk top · Espresso martini",
+          prompt: "Vinyl record you could put on repeat all evening?",
+          icebreaker: "This track set the mood—want to grab a drink at the bar?",
+          preMatched: true,
+          avatar: makePortrait("Si", "#361F29", "#F9A8D4", "VELVET BOOTH")
+        },
+        {
+          id: "p-mateo",
+          venueId: "velvet",
+          name: "Mateo",
+          age: 29,
+          gender: "Man",
+          interestedIn: ["Woman"],
+          intent: "Creative Co-working",
+          distance: "~9m away",
+          activeAgo: "4m ago",
+          spotCue: "Counter stool by turntables · Slate tee · Double espresso",
+          prompt: "What’s one creative risk you’re glad you took this year?",
+          icebreaker: "Taking a breather from my laptop—up for a quick hello?",
+          preMatched: false,
+          avatar: makePortrait("Mt", "#2A241D", "#FCD34D", "VINYL COUNTER")
+        }
+      ];
+
+      const DEFAULT_STATE = {
+        tab: "discover",
+        venueId: "kohi",
+        available: true,
+        myCard: {
+          name: "Alex",
+          age: 29,
+          gender: "Man",
+          interestedIn: ["Woman"],
+          intent: "Dating",
+          spotCue: "Corner wooden table · Espresso shirt · Oat latte",
+          prompt: "Open to a low-pressure chat if our vibes line up.",
+          avatar: makePortrait("A", "#2C221B", "#E6B88A", "MY LIVE CARD")
+        },
+        filters: {
+          minAge: 21,
+          maxAge: 38,
+          genders: [], // empty = Any
+          interestedIn: [], // empty = Any
+          intents: [], // empty = Any
+          mutualShield: true,
+          requireIntentMatch: false
+        },
+        sound: {
+          preset: "marimba",
+          volume: 55
+        },
+        swipedIds: [],
+        sentCues: [],
+        incomingCues: [
+          {
+            id: "inc-liam-1",
+            venueId: "kohi",
+            name: "Liam",
+            age: 28,
+            gender: "Man",
+            interestedIn: ["Woman"],
+            intent: "Dating",
+            distance: "~7m away",
+            spotCue: "Near the window bar · Sand hoodie · Americano",
+            note: "Saw you reading—no pressure at all if you're in the zone.",
+            icebreaker: "Hey! What are you working on or reading over there?",
+            avatar: makePortrait("L", "#252B36", "#7DD3FC", "WINDOW BAR")
+          },
+          {
+            id: "inc-tessa-2",
+            venueId: "kohi",
+            name: "Tessa",
+            age: 42,
+            gender: "Woman",
+            interestedIn: ["Man"],
+            intent: "Creative Co-working",
+            distance: "~12m away",
+            spotCue: "Back table · Camel coat · Matcha",
+            note: "Mind if I say hi during a coffee break?",
+            icebreaker: "Quick break from screens—want to swap notes?",
+            avatar: makePortrait("T", "#342720", "#FBBF24", "BACK TABLE")
+          }
+        ],
+        greenlight: null, // { id, live, peerGuestId, guestA, guestB, profile, startedAt, expiresAt, talkingNow, messages: [] }
+        showDemo: true,
+        handledSignalIds: []
+      };
+
+      function cloneDefault() {
+        return JSON.parse(JSON.stringify(DEFAULT_STATE));
+      }
+
+      const STORAGE_KEY = "cue_app_state_v3_" + GUEST_ID; // this window's own guest state
+      const LAST_STATE_KEY = "cue_app_state_last_v3"; // seeds a brand-new window with your last settings
+      const LEGACY_STATE_KEY = "cue_app_state_v2";
+
+      function loadState() {
+        try {
+          let raw = safeStorage.get(STORAGE_KEY);
+          let seeded = false;
+          if (!raw) {
+            raw = safeStorage.get(LAST_STATE_KEY) || safeStorage.get(LEGACY_STATE_KEY);
+            seeded = true;
+          }
+          if (!raw) return cloneDefault();
+          const parsed = JSON.parse(raw);
+          const base = cloneDefault();
+          const next = {
+            ...base,
+            ...parsed,
+            myCard: { ...base.myCard, ...(parsed.myCard || {}) },
+            filters: { ...base.filters, ...(parsed.filters || {}) },
+            sound: { ...base.sound, ...(parsed.sound || {}) }
+          };
+          if (!Array.isArray(next.incomingCues)) next.incomingCues = base.incomingCues;
+          if (!Array.isArray(next.sentCues)) next.sentCues = [];
+          if (!Array.isArray(next.swipedIds)) next.swipedIds = [];
+          if (!Array.isArray(next.handledSignalIds)) next.handledSignalIds = [];
+          if (seeded) {
+            // A new window is a new guest: keep settings, drop another window's live conversations
+            next.greenlight = next.greenlight && !next.greenlight.live ? next.greenlight : null;
+            next.incomingCues = next.incomingCues.filter((c) => !c.live);
+            next.sentCues = next.sentCues.filter((c) => !c.live);
+            next.handledSignalIds = [];
+          }
+          return next;
+        } catch (_e) {
+          return cloneDefault();
+        }
+      }
+
+      let state = loadState();
+      let pendingGreenlightProfile = null;
+      let toastTimer = null;
+
+      function saveState(broadcast) {
+        const json = JSON.stringify(state);
+        safeStorage.set(STORAGE_KEY, json);
+        safeStorage.set(LAST_STATE_KEY, json);
+        if (broadcast && Live) {
+          Live.schedulePresence();
+        }
+      }
+
+      let Live = null; // real-time transport, created below
+
+      function showToast(message) {
+        const el = document.getElementById("cue-toast");
+        if (!el) return;
+        el.textContent = message;
+        el.classList.remove("hidden");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.classList.add("hidden");
+        }, 2600);
+      }
+
+      function getVenueById(id) {
+        return VENUES.find((v) => v.id === id) || VENUES[0];
+      }
+
+      function matchesFilters(profile) {
+        const f = state.filters;
+        if (profile.age < f.minAge || profile.age > f.maxAge) return false;
+        if (f.genders.length > 0 && !f.genders.includes(profile.gender)) return false;
+        if (f.interestedIn.length > 0) {
+          const overlaps = (profile.interestedIn || []).some((x) => f.interestedIn.includes(x));
+          if (!overlaps) return false;
+        }
+        if (f.intents.length > 0) {
+          if (f.requireIntentMatch) {
+            if (!f.intents.includes(profile.intent)) return false;
+          } else if (!f.intents.includes(profile.intent)) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      function liveGuestsInVenue(venueId) {
+        return Live ? Live.guests().filter((g) => g.venueId === venueId) : [];
+      }
+
+      function getDiscoverCandidates() {
+        const pool = [...liveGuestsInVenue(state.venueId), ...(state.showDemo !== false ? INITIAL_PROFILES : [])];
+        return pool.filter(
+          (p) =>
+            p.venueId === state.venueId &&
+            !state.swipedIds.includes(p.id) &&
+            !state.sentCues.some((c) => c.id === p.id) &&
+            matchesFilters(p)
+        );
+      }
+
+      function getVisibleIncomingCues() {
+        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId);
+        if (!state.filters.mutualShield) return inVenue;
+        return inVenue.filter((c) => matchesFilters(c));
+      }
+
+      function getShieldedIncomingCount() {
+        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId);
+        if (!state.filters.mutualShield) return 0;
+        return inVenue.filter((c) => !matchesFilters(c)).length;
+      }
+
+      function hasActiveFilters() {
+        const f = state.filters;
+        return (
+          f.minAge !== 21 ||
+          f.maxAge !== 38 ||
+          f.genders.length > 0 ||
+          f.interestedIn.length > 0 ||
+          f.intents.length > 0 ||
+          f.requireIntentMatch
+        );
+      }
+
+      function formatFilterSummary() {
+        const f = state.filters;
+        const parts = [`Ages ${f.minAge}–${f.maxAge}`];
+        if (f.genders.length) parts.push(f.genders.join("/"));
+        if (f.interestedIn.length) parts.push("→ " + f.interestedIn.join("/"));
+        if (f.intents.length) parts.push(f.intents.join(", "));
+        return parts.join(" · ");
+      }
+
+      function activateGreenlight(profile, opts) {
+        const o = opts || {};
+        const now = Date.now();
+        const startedAt = o.startedAt || now;
+        state.greenlight = {
+          id: o.id || "gl-local-" + now.toString(36),
+          live: Boolean(o.live),
+          peerGuestId: o.peerGuestId || null,
+          guestA: o.guestA || GUEST_ID,
+          guestB: o.guestB || o.peerGuestId || profile.id,
+          profile: { ...profile },
+          startedAt,
+          expiresAt: o.expiresAt || startedAt + 15 * 60 * 1000,
+          talkingNow: false,
+          messages: o.live
+            ? []
+            : [
+                {
+                  sender: "them",
+                  text: profile.icebreaker || `Hey ${state.myCard.name}, glad we matched in the room!`,
+                  time: "Just now"
+                }
+              ]
+        };
+        pendingGreenlightProfile = profile;
+        saveState(true);
+        if (state.greenlight.live) Live.upsertGreenlight(state.greenlight);
+        SoundEngine.playGreenlight();
+
+        const overlay = document.getElementById("greenlight-overlay");
+        const avatarEl = document.getElementById("greenlight-avatar");
+        const titleEl = document.getElementById("greenlight-title");
+        const subEl = document.getElementById("greenlight-sub");
+        if (overlay && avatarEl && titleEl && subEl) {
+          avatarEl.innerHTML = `<img src="${profile.avatar}" alt="${escapeHtml(profile.name)}" class="w-full h-full object-cover" />`;
+          titleEl.textContent = `You & ${profile.name}`;
+          subEl.textContent = `${profile.spotCue} · 15 minutes to say hello.`;
+          overlay.classList.remove("hidden");
+        }
+        renderBadges();
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      // ───────────────────────── Live Room Sync ─────────────────────────
+      const CUE_SQL = `create table if not exists public.cue_room_presence (
+  id text primary key,
+  room_code text not null,
+  venue_id text not null,
+  available boolean not null default true,
+  card jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.cue_signals (
+  id text primary key,
+  room_code text not null,
+  venue_id text not null,
+  from_guest_id text not null,
+  to_guest_id text not null,
+  signal_type text not null, -- 'cue' | 'greenlight' | 'decline' | 'ping'
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.cue_greenlights (
+  id text primary key,
+  room_code text not null,
+  venue_id text not null,
+  guest_a_id text not null,
+  guest_b_id text not null,
+  state jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.cue_room_presence enable row level security;
+alter table public.cue_signals enable row level security;
+alter table public.cue_greenlights enable row level security;
+
+drop policy if exists "cue_presence_anon_all" on public.cue_room_presence;
+create policy "cue_presence_anon_all" on public.cue_room_presence
+  for all using (true) with check (true);
+
+drop policy if exists "cue_signals_anon_all" on public.cue_signals;
+create policy "cue_signals_anon_all" on public.cue_signals
+  for all using (true) with check (true);
+
+drop policy if exists "cue_greenlights_anon_all" on public.cue_greenlights;
+create policy "cue_greenlights_anon_all" on public.cue_greenlights
+  for all using (true) with check (true);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'cue_room_presence'
+  ) then
+    alter publication supabase_realtime add table public.cue_room_presence;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'cue_signals'
+  ) then
+    alter publication supabase_realtime add table public.cue_signals;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'cue_greenlights'
+  ) then
+    alter publication supabase_realtime add table public.cue_greenlights;
+  end if;
+end $$;
+
+-- Newer Supabase projects don't auto-grant table access to the public (anon) key
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.cue_room_presence, public.cue_signals, public.cue_greenlights to anon, authenticated;`;
+
+      const LIVE_CONFIG_KEY = "cue_live_config_v1";
+      // Your project (publishable keys are safe in browser code when RLS is on)
+      const DEFAULT_SUPABASE_URL = "https://fhvedcqvyuqqnizhiccg.supabase.co";
+      const DEFAULT_SUPABASE_KEY = "sb_publishable_Ty981pIoKJRKVd78qCCZWg_Xn3vTC3w";
+      const PRESENCE_TTL_MS = 2 * 60 * 1000;
+      const HEARTBEAT_MS = 30 * 1000;
+      const SUPABASE_JS_URL = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+
+      function cleanStr(v, max) {
+        return String(v == null ? "" : v).slice(0, max || 120);
+      }
+
+      function sanitizeRoom(v) {
+        return cleanStr(v, 40).toLowerCase().replace(/[^a-z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "kohi-demo-1";
+      }
+
+      function initialsOf(name) {
+        const clean = String(name || "").replace(/[^\p{L}\p{N}]/gu, "");
+        return (clean.slice(0, 2) || "G").toUpperCase();
+      }
+
+      function livePortrait(name) {
+        return makePortrait(initialsOf(name), "#1F3A2E", "#34D399", "LIVE GUEST");
+      }
+
+      // Never trust a card that arrived over the network
+      function normalizeCard(raw) {
+        const c = raw && typeof raw === "object" ? raw : {};
+        const age = parseInt(c.age, 10);
+        return {
+          name: cleanStr(c.name, 24).trim() || "Guest",
+          age: Number.isFinite(age) ? Math.min(99, Math.max(18, age)) : 18,
+          gender: GENDERS.includes(c.gender) ? c.gender : "Guest",
+          interestedIn: Array.isArray(c.interestedIn) ? c.interestedIn.filter((x) => INTERESTED_OPTIONS.includes(x)) : [],
+          intent: INTENTS.includes(c.intent) ? c.intent : INTENTS[0],
+          spotCue: cleanStr(c.spotCue, 120),
+          prompt: cleanStr(c.prompt, 120)
+        };
+      }
+
+      function myCardPayload() {
+        const { avatar, ...card } = state.myCard;
+        return { ...card, guestId: GUEST_ID };
+      }
+
+      function formatAgo(ts) {
+        const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+        if (s < 45) return "Active now";
+        return `${Math.round(s / 60)}m ago`;
+      }
+
+      function liveProfileFromRow(row) {
+        const card = normalizeCard(row.card);
+        const ts = Date.parse(row.updated_at) || Date.now();
+        return {
+          ...card,
+          id: "live-" + row.id,
+          guestId: row.id,
+          live: true,
+          venueId: cleanStr(row.venue_id, 40),
+          distance: "Live in room",
+          activeAgo: formatAgo(ts),
+          preMatched: false,
+          icebreaker: card.prompt,
+          avatar: livePortrait(card.name)
+        };
+      }
+
+      Live = (() => {
+        const roster = new Map(); // guestId -> presence row
+        const handled = new Set(state.handledSignalIds || []);
+        let config = loadConfig();
+        let status = "local"; // local | connecting | live | error
+        let statusDetail = "";
+        let dbWarning = "";
+        let sb = null;
+        let bcChannel = null; // Supabase broadcast channel (fast path)
+        let pgChannel = null; // Supabase postgres_changes channel (durable path)
+        let localChannel = null; // BroadcastChannel (same-browser tabs)
+        let presenceTimer = null;
+        let rosterTimer = null;
+        let connectSeq = 0;
+
+        function loadConfig() {
+          const base = { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_KEY, room: "kohi-demo-1", enabled: true };
+          try {
+            return { ...base, ...JSON.parse(safeStorage.get(LIVE_CONFIG_KEY) || "{}") };
+          } catch (_e) {
+            return base;
+          }
+        }
+        function saveConfig() {
+          safeStorage.set(LIVE_CONFIG_KEY, JSON.stringify(config));
+        }
+
+        function setStatus(next, detail) {
+          status = next;
+          statusDetail = detail || "";
+          renderLiveStatus();
+        }
+
+        function myPresenceRow(availableOverride) {
+          return {
+            id: GUEST_ID,
+            room_code: config.room,
+            venue_id: state.venueId,
+            available: availableOverride === undefined ? Boolean(state.available) : availableOverride,
+            card: myCardPayload(),
+            updated_at: new Date().toISOString()
+          };
+        }
+
+        function transmit(event, payload) {
+          if (localChannel) {
+            try {
+              localChannel.postMessage({ event, payload, room: config.room });
+            } catch (_e) {}
+          }
+          if (bcChannel && status === "live") {
+            bcChannel.send({ type: "broadcast", event, payload }).catch(() => {});
+          }
+        }
+
+        function noteDbError(error) {
+          const msg = (error && error.message) || String(error);
+          dbWarning = `Database: ${msg}. Broadcast still works, but run the SQL schema so cues persist.`;
+          renderLiveStatus();
+        }
+
+        function publishPresence(availableOverride) {
+          const row = myPresenceRow(availableOverride);
+          transmit("presence", row);
+          if (sb) {
+            sb.from("cue_room_presence")
+              .upsert(row)
+              .then(({ error }) => {
+                if (error) noteDbError(error);
+              });
+          }
+        }
+
+        function schedulePresence() {
+          clearTimeout(presenceTimer);
+          presenceTimer = setTimeout(() => publishPresence(), 250);
+        }
+
+        function onRosterChanged() {
+          clearTimeout(rosterTimer);
+          rosterTimer = setTimeout(() => {
+            renderHeaderAndBadges();
+            renderVenueSheet();
+            renderLiveStatus();
+            if (state.tab === "discover") renderMainStage();
+          }, 150);
+        }
+
+        function handlePresence(row) {
+          if (!row || typeof row !== "object" || !row.id || row.id === GUEST_ID) return;
+          if (row.room_code !== config.room) return;
+          const prev = roster.get(row.id);
+          if (prev && (Date.parse(prev.updated_at) || 0) > (Date.parse(row.updated_at) || 0)) return;
+          roster.set(row.id, row);
+          onRosterChanged();
+        }
+
+        function markHandled(id) {
+          handled.add(id);
+          state.handledSignalIds.push(id);
+          if (state.handledSignalIds.length > 300) state.handledSignalIds.splice(0, 100);
+          saveState(false);
+        }
+
+        function handleSignal(row) {
+          if (!row || typeof row !== "object" || !row.id) return;
+          if (row.to_guest_id !== GUEST_ID || row.room_code !== config.room) return;
+          if (handled.has(row.id)) return; // arrives via both broadcast and postgres_changes
+          const created = Date.parse(row.created_at) || Date.now();
+          if (Date.now() - created > 20 * 60 * 1000) return;
+          markHandled(row.id);
+          onLiveSignal(row);
+        }
+
+        function sendSignal(toGuestId, type, payload) {
+          const row = {
+            id: "sig-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+            room_code: config.room,
+            venue_id: state.venueId,
+            from_guest_id: GUEST_ID,
+            to_guest_id: toGuestId,
+            signal_type: type,
+            payload: payload || {},
+            created_at: new Date().toISOString()
+          };
+          transmit("signal", row);
+          if (sb) {
+            sb.from("cue_signals")
+              .insert(row)
+              .then(({ error }) => {
+                if (error) noteDbError(error);
+              });
+          }
+        }
+
+        function upsertGreenlight(gl) {
+          if (!sb || !gl || !gl.live) return;
+          sb.from("cue_greenlights")
+            .upsert({
+              id: gl.id,
+              room_code: config.room,
+              venue_id: state.venueId,
+              guest_a_id: gl.guestA,
+              guest_b_id: gl.guestB,
+              state: {
+                startedAt: gl.startedAt,
+                expiresAt: gl.expiresAt,
+                talkingNow: gl.talkingNow,
+                closed: Boolean(gl.closed),
+                messages: (gl.messages || []).map((m) => ({
+                  from: m.sender === "me" ? GUEST_ID : gl.peerGuestId,
+                  text: m.text
+                }))
+              },
+              updated_at: new Date().toISOString()
+            })
+            .then(({ error }) => {
+              if (error) noteDbError(error);
+            });
+        }
+
+        function guests() {
+          const now = Date.now();
+          const out = [];
+          roster.forEach((row) => {
+            const ts = Date.parse(row.updated_at) || 0;
+            if (row.available === false || now - ts > PRESENCE_TTL_MS) return;
+            out.push(liveProfileFromRow(row));
+          });
+          return out.sort((a, b) => a.name.localeCompare(b.name));
+        }
+
+        function loadSupabaseLib() {
+          if (window.supabase && typeof window.supabase.createClient === "function") {
+            return Promise.resolve(window.supabase);
+          }
+          return new Promise((resolve, reject) => {
+            const s = document.createElement("script");
+            s.src = SUPABASE_JS_URL;
+            s.async = true;
+            const timer = setTimeout(() => reject(new Error("Timed out loading supabase-js")), 12000);
+            s.onload = () => {
+              clearTimeout(timer);
+              if (window.supabase && window.supabase.createClient) resolve(window.supabase);
+              else reject(new Error("supabase-js loaded but createClient is missing"));
+            };
+            s.onerror = () => {
+              clearTimeout(timer);
+              reject(new Error("Could not download supabase-js (check your connection)"));
+            };
+            document.head.appendChild(s);
+          });
+        }
+
+        function disconnectSupabase() {
+          connectSeq++;
+          if (sb) {
+            try {
+              sb.removeAllChannels();
+            } catch (_e) {}
+          }
+          sb = null;
+          bcChannel = null;
+          pgChannel = null;
+        }
+
+        async function fetchInitial(client, seq) {
+          const since = new Date(Date.now() - PRESENCE_TTL_MS).toISOString();
+          const pres = await client.from("cue_room_presence").select("*").eq("room_code", config.room).gte("updated_at", since);
+          if (seq !== connectSeq) return;
+          if (pres.error) noteDbError(pres.error);
+          else (pres.data || []).forEach(handlePresence);
+
+          const sigSince = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+          const sigs = await client
+            .from("cue_signals")
+            .select("*")
+            .eq("room_code", config.room)
+            .eq("to_guest_id", GUEST_ID)
+            .gte("created_at", sigSince)
+            .order("created_at", { ascending: true });
+          if (seq !== connectSeq) return;
+          if (!sigs.error) (sigs.data || []).forEach(handleSignal);
+        }
+
+        async function connectSupabase() {
+          disconnectSupabase();
+          const seq = connectSeq;
+          setStatus("connecting", "Loading Supabase client…");
+          try {
+            const lib = await loadSupabaseLib();
+            if (seq !== connectSeq) return;
+            const client = lib.createClient(config.url, config.key, {
+              auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+              realtime: { params: { eventsPerSecond: 10 } }
+            });
+            sb = client;
+
+            // Fast path: broadcast works even before the SQL schema exists
+            bcChannel = client
+              .channel("cue-room-" + config.room, { config: { broadcast: { self: false } } })
+              .on("broadcast", { event: "presence" }, ({ payload }) => handlePresence(payload))
+              .on("broadcast", { event: "signal" }, ({ payload }) => handleSignal(payload))
+              .on("broadcast", { event: "hello" }, () => publishPresence())
+              .subscribe((s, err) => {
+                if (seq !== connectSeq) return;
+                if (s === "SUBSCRIBED") {
+                  setStatus("live", `Room “${config.room}” · broadcasting to everyone with this code`);
+                  publishPresence();
+                  transmit("hello", { from: GUEST_ID });
+                  fetchInitial(client, seq).catch((e) => noteDbError(e));
+                } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") {
+                  setStatus("error", `Realtime ${s.toLowerCase().replace("_", " ")}${err && err.message ? ": " + err.message : ""}. Check the URL and key.`);
+                }
+              });
+
+            // Durable path: database changes (needs Step 2 SQL + realtime publication)
+            pgChannel = client
+              .channel("cue-db-" + config.room + "-" + GUEST_ID)
+              .on("postgres_changes", { event: "*", schema: "public", table: "cue_room_presence", filter: "room_code=eq." + config.room }, (p) => handlePresence(p.new))
+              .on("postgres_changes", { event: "INSERT", schema: "public", table: "cue_signals", filter: "to_guest_id=eq." + GUEST_ID }, (p) => handleSignal(p.new))
+              .subscribe((s) => {
+                if (seq !== connectSeq) return;
+                if (s === "CHANNEL_ERROR") {
+                  dbWarning = "Database realtime isn't enabled yet — run the SQL schema (Step 2). Broadcast is still live.";
+                  renderLiveStatus();
+                } else if (s === "SUBSCRIBED" && dbWarning.startsWith("Database realtime")) {
+                  dbWarning = "";
+                  renderLiveStatus();
+                }
+              });
+          } catch (e) {
+            if (seq !== connectSeq) return;
+            sb = null;
+            setStatus("error", (e && e.message) || "Could not connect to Supabase");
+          }
+        }
+
+        function startLocalChannel() {
+          try {
+            if (typeof window.BroadcastChannel !== "function") return;
+            localChannel = new window.BroadcastChannel("cue_live_room_v3");
+            localChannel.onmessage = (e) => {
+              const m = (e && e.data) || {};
+              if (m.room !== config.room) return;
+              if (m.event === "presence") handlePresence(m.payload);
+              else if (m.event === "signal") handleSignal(m.payload);
+              else if (m.event === "hello") publishPresence();
+            };
+          } catch (_e) {
+            localChannel = null;
+          }
+        }
+
+        function applyConfig() {
+          roster.clear();
+          dbWarning = "";
+          if (config.enabled && config.url && config.key) {
+            connectSupabase();
+          } else {
+            disconnectSupabase();
+            setStatus("local", `Room “${config.room}” · syncing between tabs of this browser only`);
+          }
+          publishPresence();
+          transmit("hello", { from: GUEST_ID });
+          onRosterChanged();
+        }
+
+        function configure(next) {
+          // Tell the old room we're leaving before switching
+          publishPresence(false);
+          config = { ...config, ...next, room: sanitizeRoom(next.room || config.room) };
+          saveConfig();
+          applyConfig();
+        }
+
+        function start() {
+          startLocalChannel();
+          applyConfig();
+          setInterval(() => publishPresence(), HEARTBEAT_MS);
+          // Drop stale guests from the room view
+          setInterval(onRosterChanged, 20 * 1000);
+          window.addEventListener("pagehide", () => publishPresence(false));
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") {
+              publishPresence();
+              transmit("hello", { from: GUEST_ID });
+            }
+          });
+        }
+
+        return {
+          start,
+          configure,
+          guests,
+          sendSignal,
+          upsertGreenlight,
+          schedulePresence,
+          publishPresence,
+          getConfig: () => ({ ...config }),
+          getStatus: () => ({ status, detail: statusDetail, dbWarning })
+        };
+      })();
+
+      function approveLiveCue(cue) {
+        state.incomingCues = state.incomingCues.filter((c) => c.id !== cue.id);
+        state.sentCues = state.sentCues.filter((s) => s.guestId !== cue.fromGuestId);
+        const now = Date.now();
+        const glId = "gl-" + now.toString(36) + Math.random().toString(36).slice(2, 6);
+        const expiresAt = now + 15 * 60 * 1000;
+        activateGreenlight(
+          { ...cue, id: "live-" + cue.fromGuestId, guestId: cue.fromGuestId },
+          { id: glId, startedAt: now, expiresAt, live: true, peerGuestId: cue.fromGuestId, guestA: GUEST_ID, guestB: cue.fromGuestId }
+        );
+        Live.sendSignal(cue.fromGuestId, "greenlight", { greenlightId: glId, startedAt: now, expiresAt, card: myCardPayload() });
+      }
+
+      function refreshMainFor(tabs) {
+        if (tabs.includes(state.tab)) renderMainStage();
+      }
+
+      function onLiveSignal(row) {
+        const from = row.from_guest_id;
+        const p = row.payload && typeof row.payload === "object" ? row.payload : {};
+        const type = row.signal_type;
+
+        if (type === "cue") {
+          if (state.incomingCues.some((c) => c.fromGuestId === from)) return;
+          const card = normalizeCard(p.card);
+          state.incomingCues.unshift({
+            ...card,
+            id: "inc-live-" + row.id,
+            live: true,
+            fromGuestId: from,
+            venueId: cleanStr(row.venue_id, 40) || state.venueId,
+            distance: "Live in room",
+            note: cleanStr(p.note, 160) || "Sent you a Cue from across the room.",
+            icebreaker: card.prompt,
+            avatar: livePortrait(card.name)
+          });
+          SoundEngine.playTap("cue");
+          saveState(false);
+          renderHeaderAndBadges();
+          refreshMainFor(["inbox"]);
+          showToast(`New live Cue from ${card.name}`);
+          return;
+        }
+
+        if (type === "greenlight") {
+          const card = normalizeCard(p.card);
+          state.sentCues = state.sentCues.filter((s) => s.guestId !== from);
+          const startedAt = Number(p.startedAt) || Date.now();
+          const expiresAt = Number(p.expiresAt) || startedAt + 15 * 60 * 1000;
+          activateGreenlight(
+            { ...card, id: "live-" + from, guestId: from, live: true, distance: "Live in room", icebreaker: card.prompt, avatar: livePortrait(card.name) },
+            { id: cleanStr(p.greenlightId, 64), startedAt, expiresAt, live: true, peerGuestId: from, guestA: from, guestB: GUEST_ID }
+          );
+          refreshMainFor(["discover", "inbox"]);
+          return;
+        }
+
+        if (type === "decline") {
+          // Discreet: the cue just quietly leaves your pending list
+          state.sentCues = state.sentCues.filter((s) => s.guestId !== from);
+          saveState(false);
+          renderHeaderAndBadges();
+          refreshMainFor(["inbox"]);
+          return;
+        }
+
+        if (type === "ping") {
+          const gl = state.greenlight;
+          if (!gl || !gl.live || gl.id !== p.greenlightId || gl.peerGuestId !== from) return;
+          if (p.action === "msg") {
+            const text = cleanStr(p.text, 120).trim();
+            if (!text) return;
+            gl.messages = gl.messages || [];
+            gl.messages.push({ sender: "them", text, time: "Just now" });
+            SoundEngine.playTap("cue");
+            if (state.tab !== "greenlight") showToast(`${gl.profile.name}: ${text}`);
+          } else if (p.action === "talking") {
+            gl.talkingNow = Boolean(p.talkingNow);
+            showToast(gl.talkingNow ? `${gl.profile.name} says you're talking · timer paused` : "Timer resumed");
+          } else if (p.action === "close") {
+            showToast(`${gl.profile.name} closed the Greenlight Pass`);
+            state.greenlight = null;
+          }
+          saveState(false);
+          renderHeaderAndBadges();
+          refreshMainFor(["greenlight"]);
+        }
+      }
+
+      function renderLiveStatus() {
+        if (!Live) return;
+        const { status, detail, dbWarning } = Live.getStatus();
+        const map = {
+          local: { label: "Local", dot: "bg-amber-300/70", title: "Local / Multi-Tab Sync" },
+          connecting: { label: "Linking", dot: "bg-sky-400 animate-pulse", title: "Connecting to Supabase…" },
+          live: { label: "Live", dot: "bg-emerald-400", title: "Supabase Realtime · Live" },
+          error: { label: "Error", dot: "bg-rose-400", title: "Live Sync Error" }
+        };
+        const s = map[status] || map.local;
+        const pillDot = document.getElementById("live-pill-dot");
+        const pillLabel = document.getElementById("live-pill-label");
+        const sheetDot = document.getElementById("live-status-dot");
+        const text = document.getElementById("live-status-text");
+        const det = document.getElementById("live-status-detail");
+        const gid = document.getElementById("live-guest-id");
+        const roster = document.getElementById("live-roster-list");
+        if (pillDot) pillDot.className = "w-2 h-2 rounded-full " + s.dot;
+        if (pillLabel) pillLabel.textContent = s.label;
+        if (sheetDot) sheetDot.className = "w-2.5 h-2.5 rounded-full " + s.dot;
+        if (text) text.textContent = s.title;
+        if (det) det.textContent = [detail, dbWarning].filter(Boolean).join(" ");
+        if (gid) gid.textContent = GUEST_ID;
+        if (roster) {
+          const list = Live.guests();
+          roster.innerHTML = list.length
+            ? list
+                .map((g) => {
+                  const venue = getVenueById(g.venueId);
+                  return `<div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#211813] border border-emerald-400/15">
+                    <p class="text-xs text-amber-50 truncate">${escapeHtml(g.name)}, ${g.age} <span class="text-amber-200/55">· ${escapeHtml(g.intent)}</span></p>
+                    <span class="shrink-0 text-[10px] ${g.venueId === state.venueId ? "text-emerald-300" : "text-amber-200/55"}">${escapeHtml(venue.name.split(" ")[0])}</span>
+                  </div>`;
+                })
+                .join("")
+            : `<p class="text-[11px] text-amber-200/55 px-1">Nobody else yet. Open this page in a second window or phone with the same room code.</p>`;
+        }
+      }
+
+      function renderLiveSheetInputs() {
+        const cfg = Live.getConfig();
+        const urlEl = document.getElementById("live-url-input");
+        const keyEl = document.getElementById("live-key-input");
+        const roomEl = document.getElementById("live-room-input");
+        const demoEl = document.getElementById("live-demo-toggle");
+        const sqlEl = document.getElementById("live-sql-text");
+        if (urlEl) urlEl.value = cfg.url;
+        if (keyEl) keyEl.value = cfg.key;
+        if (roomEl) roomEl.value = cfg.room;
+        if (demoEl) demoEl.checked = state.showDemo !== false;
+        if (sqlEl && !sqlEl.value) sqlEl.value = CUE_SQL;
+        renderLiveStatus();
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise((resolve, reject) => {
+          const ta = document.getElementById("live-sql-text");
+          try {
+            ta.focus();
+            ta.select();
+            document.execCommand("copy") ? resolve() : reject(new Error("copy failed"));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+
+      function renderHeaderAndBadges() {
+        const venue = getVenueById(state.venueId);
+        const demoCount = state.showDemo !== false ? INITIAL_PROFILES.filter((p) => p.venueId === state.venueId).length : 0;
+        const roomCount = demoCount + liveGuestsInVenue(state.venueId).length + (state.available ? 1 : 0);
+
+        const vName = document.getElementById("header-venue-name");
+        const vSub = document.getElementById("header-venue-sub");
+        const dot = document.getElementById("availability-dot");
+        const ping = document.getElementById("availability-ping");
+        const fDot = document.getElementById("filter-active-dot");
+
+        if (vName) vName.textContent = venue.name;
+        if (vSub) {
+          vSub.textContent = state.available
+            ? `Open to approach · ${roomCount} in room`
+            : `Invisible mode · ${roomCount} in room`;
+        }
+        if (dot && ping) {
+          if (state.available) {
+            dot.className = "relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400";
+            ping.className = "animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75";
+          } else {
+            dot.className = "relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400/70";
+            ping.className = "hidden";
+          }
+        }
+        if (fDot) {
+          fDot.classList.toggle("hidden", !hasActiveFilters());
+        }
+
+        renderBadges();
+      }
+
+      function renderBadges() {
+        const inboxCount = getVisibleIncomingCues().length + state.sentCues.length;
+        const inboxBadge = document.getElementById("inbox-badge");
+        const passBadge = document.getElementById("pass-badge");
+
+        if (inboxBadge) {
+          if (inboxCount > 0) {
+            inboxBadge.textContent = String(inboxCount);
+            inboxBadge.classList.remove("hidden");
+          } else {
+            inboxBadge.classList.add("hidden");
+          }
+        }
+        if (passBadge) {
+          passBadge.classList.toggle("hidden", !state.greenlight);
+        }
+
+        document.querySelectorAll(".nav-tab").forEach((btn) => {
+          const isActive = btn.dataset.tab === state.tab;
+          btn.classList.toggle("bg-[#241A14]", isActive);
+          btn.classList.toggle("text-[#E6B88A]", isActive);
+          btn.classList.toggle("text-amber-200/55", !isActive);
+          btn.classList.toggle("hover:text-amber-100", !isActive);
+        });
+      }
+
+      function renderDiscover(container) {
+        const candidates = getDiscoverCandidates();
+        const current = candidates[0] || null;
+        const venue = getVenueById(state.venueId);
+
+        let html = `
+          <!-- Compact Filter Bar -->
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#1D1510] border border-amber-200/12">
+            <div class="min-w-0 flex-1">
+              <p class="text-[11px] font-medium text-amber-100 truncate">${escapeHtml(formatFilterSummary())}</p>
+            </div>
+            <button type="button" id="inline-filter-btn" class="shrink-0 px-2.5 py-1 rounded-xl bg-[#2B1F18] hover:bg-[#37281F] text-[11px] font-semibold text-[#E6B88A]">
+              Filters (${candidates.length})
+            </button>
+          </div>
+
+          <!-- Quick Intent Chips -->
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <button type="button" data-quick-intent="" class="quick-intent-chip shrink-0 px-3 py-1 rounded-full text-[11px] font-medium border transition ${
+              state.filters.intents.length === 0
+                ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A] font-semibold"
+                : "bg-[#1D1510] text-amber-200/75 border-amber-200/12 hover:text-amber-100"
+            }">All Vibes</button>
+            ${INTENTS.map((intent) => {
+              const active = state.filters.intents.includes(intent);
+              return `<button type="button" data-quick-intent="${escapeHtml(intent)}" class="quick-intent-chip shrink-0 px-3 py-1 rounded-full text-[11px] font-medium border transition ${
+                active
+                  ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A] font-semibold"
+                  : "bg-[#1D1510] text-amber-200/75 border-amber-200/12 hover:text-amber-100"
+              }">${escapeHtml(intent)}</button>`;
+            }).join("")}
+          </div>
+        `;
+
+        if (!state.available) {
+          html += `
+            <div class="rounded-3xl bg-[#1D1510] border border-amber-200/12 p-6 text-center space-y-3 my-4">
+              <p class="font-display text-xl text-amber-50">You’re In Invisible Mode</p>
+              <p class="text-xs text-amber-200/65 leading-relaxed">Turn on <strong>Open to Approach</strong> at ${escapeHtml(venue.name)} to send Cues and receive Greenlights in the room.</p>
+              <button type="button" id="enable-presence-btn" class="px-4 py-2.5 rounded-2xl bg-[#E6B88A] text-[#0D0A09] text-xs font-bold">
+                Go Open to Approach
+              </button>
+            </div>
+          `;
+          container.innerHTML = html;
+          return;
+        }
+
+        if (!current) {
+          html += `
+            <div class="rounded-3xl bg-[#1D1510] border border-amber-200/12 p-6 text-center space-y-3 my-3">
+              <p class="font-display text-xl text-amber-50">No More Guests Match Right Now</p>
+              <p class="text-xs text-amber-200/65 leading-relaxed">Try widening your age or vibe filter, resetting passed cards, or switching rooms.</p>
+              <div class="flex flex-wrap justify-center gap-2 pt-1">
+                <button type="button" id="reset-deck-btn" class="px-3.5 py-2 rounded-2xl bg-[#2A1F18] hover:bg-[#35271F] text-xs font-semibold text-amber-100">
+                  Reset Deck
+                </button>
+                <button type="button" id="open-filters-empty-btn" class="px-3.5 py-2 rounded-2xl bg-[#E6B88A] text-[#0D0A09] text-xs font-bold">
+                  Adjust Filters
+                </button>
+              </div>
+            </div>
+          `;
+          container.innerHTML = html;
+          return;
+        }
+
+        html += `
+          <!-- Swipeable Profile Card -->
+          <article class="rounded-3xl bg-[#1C1410] border border-amber-200/15 overflow-hidden shadow-xl animate-float-in">
+            <div class="relative h-64 w-full bg-[#241914] overflow-hidden">
+              <img src="${current.avatar}" alt="${escapeHtml(current.name)}" class="w-full h-full object-cover object-top" />
+              <div class="absolute inset-0 bg-gradient-to-t from-[#1C1410] via-[#1C1410]/30 to-transparent"></div>
+
+              <!-- Top metadata pills -->
+              <div class="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                <span class="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs border border-white/10 text-[11px] font-medium text-amber-50">
+                  In Room · ${escapeHtml(current.distance)}
+                </span>
+                ${
+                  current.live
+                    ? `<span class="px-2.5 py-1 rounded-full bg-emerald-500/25 backdrop-blur-xs border border-emerald-400/40 text-[11px] font-semibold text-emerald-200">● Live guest</span>`
+                    : `<span class="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs border border-white/10 text-[11px] text-amber-200/80">${escapeHtml(current.activeAgo)}</span>`
+                }
+              </div>
+
+              <!-- Identity anchored cleanly at bottom of photo -->
+              <div class="absolute bottom-2.5 left-3.5 right-3.5 flex items-end justify-between gap-2">
+                <div>
+                  <h2 class="font-display text-2xl leading-tight text-white">
+                    ${escapeHtml(current.name)}, <span class="font-sans text-xl font-semibold text-amber-100/90">${current.age}</span>
+                  </h2>
+                  <p class="text-xs text-amber-200/80">
+                    ${escapeHtml(current.gender)} · Looking for ${escapeHtml((current.interestedIn || []).join(" & "))}
+                  </p>
+                </div>
+                <span class="shrink-0 px-2.5 py-1 rounded-full bg-[#E6B88A]/20 border border-[#E6B88A]/45 text-[10px] font-bold uppercase tracking-wider text-[#E6B88A]">
+                  ${escapeHtml(current.intent)}
+                </span>
+              </div>
+            </div>
+
+            <div class="p-3.5 space-y-2.5">
+              <!-- High-clarity Spot Cue -->
+              <div class="p-3 rounded-2xl bg-[#251B15] border border-amber-200/12">
+                <p class="text-[10px] uppercase tracking-wider font-bold text-[#E6B88A] mb-0.5">Spot Cue</p>
+                <p class="text-xs font-medium text-amber-50 leading-relaxed">${escapeHtml(current.spotCue)}</p>
+              </div>
+
+              <!-- Prompt -->
+              <div class="px-1">
+                <p class="text-[11px] text-amber-200/60 mb-0.5">Conversation starter</p>
+                <p class="text-xs text-amber-100/90 leading-relaxed">“${escapeHtml(current.prompt)}”</p>
+              </div>
+
+              <!-- Action Row -->
+              <div class="grid grid-cols-3 gap-2 pt-1">
+                <button type="button" id="undo-swipe-btn" ${state.swipedIds.length === 0 ? "disabled" : ""} class="py-2.5 px-2 rounded-2xl bg-[#241A14] hover:bg-[#2E211A] disabled:opacity-35 border border-amber-200/10 text-xs font-semibold text-amber-200 transition">
+                  ↺ Undo
+                </button>
+                <button type="button" id="pass-card-btn" data-pid="${escapeHtml(current.id)}" class="py-2.5 px-2 rounded-2xl bg-[#241A14] hover:bg-rose-950/50 border border-amber-200/10 hover:border-rose-400/30 text-xs font-semibold text-amber-100 transition">
+                  Pass
+                </button>
+                <button type="button" id="send-cue-btn" data-pid="${escapeHtml(current.id)}" class="py-2.5 px-2 rounded-2xl bg-[#E6B88A] hover:bg-[#EFC69C] text-[#0D0A09] text-xs font-bold shadow transition">
+                  Send Cue
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+
+        container.innerHTML = html;
+      }
+
+      function renderInbox(container) {
+        const visibleIncoming = getVisibleIncomingCues();
+        const shieldedCount = getShieldedIncomingCount();
+
+        let html = `
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="font-display text-xl text-amber-50">Room Cues</h2>
+              <p class="text-xs text-amber-200/60">Approve to unlock a 15-minute Greenlight</p>
+            </div>
+            <button type="button" id="sim-incoming-btn" class="px-3 py-2 rounded-2xl bg-[#261C16] hover:bg-[#32251D] border border-amber-200/15 text-[11px] font-semibold text-[#E6B88A] transition">
+              + Simulate Cue
+            </button>
+          </div>
+
+          <!-- Mutual Shield Status Card -->
+          <div class="p-3 rounded-2xl bg-emerald-950/35 border border-emerald-400/25 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-emerald-300">
+                ${state.filters.mutualShield ? "Mutual Shield Active" : "Mutual Shield Off"}
+              </p>
+              <p class="text-[11px] text-emerald-100/70 truncate">
+                ${
+                  state.filters.mutualShield
+                    ? shieldedCount > 0
+                      ? `${shieldedCount} out-of-filter cue${shieldedCount > 1 ? "s" : ""} quietly filtered`
+                      : "Only matching guests appear here"
+                    : "Showing all room cues"
+                }
+              </p>
+            </div>
+            <button type="button" id="inbox-filter-btn" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-emerald-400/15 text-emerald-200 text-[11px] font-semibold">
+              Filters
+            </button>
+          </div>
+        `;
+
+        if (visibleIncoming.length === 0) {
+          html += `
+            <div class="rounded-3xl bg-[#1D1510] border border-amber-200/12 p-5 text-center space-y-2">
+              <p class="text-sm font-semibold text-amber-100">No Matching Incoming Cues</p>
+              <p class="text-xs text-amber-200/60">Tap <strong>+ Simulate Cue</strong> to test receiving an approach request in this room.</p>
+            </div>
+          `;
+        } else {
+          html += `<div class="space-y-2.5">`;
+          visibleIncoming.forEach((cue) => {
+            html += `
+              <div class="p-3.5 rounded-3xl bg-[#1D1510] border border-amber-200/14 space-y-2.5 animate-float-in">
+                <div class="flex items-center gap-3">
+                  <img src="${cue.avatar}" alt="${escapeHtml(cue.name)}" class="w-12 h-12 rounded-2xl object-cover shrink-0 bg-[#271C16]" />
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <p class="text-sm font-semibold text-amber-50 truncate">${escapeHtml(cue.name)}, ${cue.age}</p>
+                      <span class="shrink-0 flex items-center gap-1">
+                        ${cue.live ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">LIVE</span>` : ""}
+                        <span class="px-2 py-0.5 rounded-full bg-[#E6B88A]/15 text-[#E6B88A] text-[10px] font-semibold">${escapeHtml(cue.intent)}</span>
+                      </span>
+                    </div>
+                    <p class="text-[11px] text-amber-200/65 truncate">${escapeHtml(cue.gender)} · ${escapeHtml(cue.distance)}</p>
+                  </div>
+                </div>
+                <p class="text-xs text-amber-100/90 bg-[#251B15] p-2.5 rounded-2xl">“${escapeHtml(cue.note)}”</p>
+                <p class="text-[11px] text-amber-200/70"><strong class="text-amber-100">Spot:</strong> ${escapeHtml(cue.spotCue)}</p>
+                <div class="grid grid-cols-2 gap-2 pt-0.5">
+                  <button type="button" data-decline-cue="${escapeHtml(cue.id)}" class="py-2 rounded-2xl bg-[#251B15] hover:bg-[#30231B] text-xs font-semibold text-amber-200/80">
+                    Discreet Pass
+                  </button>
+                  <button type="button" data-approve-cue="${escapeHtml(cue.id)}" class="py-2 rounded-2xl bg-emerald-400 hover:bg-emerald-300 text-[#07150E] text-xs font-bold">
+                    Greenlight
+                  </button>
+                </div>
+              </div>
+            `;
+          });
+          html += `</div>`;
+        }
+
+        if (state.sentCues.length > 0) {
+          html += `
+            <div class="space-y-2 pt-1">
+              <p class="text-[11px] uppercase tracking-wider font-semibold text-amber-200/55">Sent Cues (Waiting)</p>
+              ${state.sentCues
+                .map(
+                  (s) => `
+                <div class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#1A130F] border border-amber-200/10">
+                  <div class="min-w-0">
+                    <p class="text-xs font-semibold text-amber-100 truncate">${escapeHtml(s.name)}, ${s.age}</p>
+                    <p class="text-[11px] text-amber-200/60 truncate">${escapeHtml(s.spotCue)}</p>
+                  </div>
+                  <span class="shrink-0 px-2.5 py-1 rounded-full ${s.live ? "bg-emerald-500/15 text-emerald-200" : "bg-amber-500/15 text-amber-200"} text-[10px] font-medium">${s.live ? "Pending · Live" : "Pending"}</span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          `;
+        }
+
+        container.innerHTML = html;
+      }
+
+      function formatRemaining(ms) {
+        const clamped = Math.max(0, ms);
+        const totalSec = Math.floor(clamped / 1000);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      function renderGreenlightPass(container) {
+        const gl = state.greenlight;
+        if (!gl) {
+          container.innerHTML = `
+            <div class="rounded-3xl bg-[#1D1510] border border-amber-200/12 p-6 text-center space-y-3 my-4">
+              <p class="font-display text-xl text-amber-50">No Active Greenlight Pass</p>
+              <p class="text-xs text-amber-200/65 leading-relaxed">When both of you signal mutual interest in the room, your 15-minute Greenlight Pass unlocks here with spot cues and pre-approach pings.</p>
+              <button type="button" id="go-discover-from-pass" class="px-4 py-2.5 rounded-2xl bg-[#E6B88A] text-[#0D0A09] text-xs font-bold">
+                Browse Room
+              </button>
+            </div>
+          `;
+          return;
+        }
+
+        const p = gl.profile;
+        const remainingMs = gl.expiresAt - Date.now();
+        const expired = remainingMs <= 0 && !gl.talkingNow;
+
+        container.innerHTML = `
+          <div class="rounded-3xl bg-gradient-to-b from-emerald-950/60 to-[#18120E] border border-emerald-400/35 p-4 space-y-3.5 animate-float-in">
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-2.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold">
+                ${gl.talkingNow ? "● We’re Talking" : expired ? "Pass Expired" : "● Greenlight Active"}
+              </span>
+              <span id="greenlight-countdown" class="font-mono text-sm font-bold text-emerald-200">
+                ${gl.talkingNow ? "PAUSED" : formatRemaining(remainingMs)}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <img src="${p.avatar}" alt="${escapeHtml(p.name)}" class="w-14 h-14 rounded-2xl object-cover border border-emerald-400/30 shrink-0" />
+              <div class="min-w-0">
+                <h2 class="font-display text-xl text-white truncate">${escapeHtml(p.name)}, ${p.age}</h2>
+                <p class="text-xs text-emerald-200/80 truncate">${escapeHtml(p.intent)} · ${escapeHtml(p.distance)}</p>
+              </div>
+            </div>
+
+            <div class="p-3 rounded-2xl bg-black/35 border border-emerald-400/20">
+              <p class="text-[10px] uppercase tracking-wider font-bold text-emerald-300 mb-0.5">Where To Look</p>
+              <p class="text-xs text-amber-50 leading-relaxed">${escapeHtml(p.spotCue)}</p>
+            </div>
+
+            <!-- 3-Ping Pre-Approach Notes -->
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <p class="text-[11px] font-semibold text-amber-100">Quick Pre-Approach Pings</p>
+                <span class="text-[10px] text-amber-200/60">${(gl.messages || []).length}/4 notes</span>
+              </div>
+              <div id="pass-messages-list" class="space-y-1.5 max-h-32 overflow-y-auto no-scrollbar">
+                ${(gl.messages || [])
+                  .map(
+                    (m) => `
+                  <div class="px-3 py-2 rounded-2xl text-xs ${
+                    m.sender === "me"
+                      ? "bg-[#E6B88A] text-[#0D0A09] ml-6 font-medium"
+                      : "bg-[#251B15] text-amber-100 mr-6"
+                  }">
+                    ${escapeHtml(m.text)}
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>
+              <form id="ping-form" class="flex gap-2">
+                <input
+                  id="ping-input"
+                  type="text"
+                  maxlength="120"
+                  placeholder="${escapeHtml(p.icebreaker || "Send a quick hello...")}"
+                  class="flex-1 px-3 py-2 rounded-2xl bg-[#140E0B] border border-amber-200/15 text-xs text-amber-50 placeholder:text-amber-200/40 focus:outline-none focus:border-[#E6B88A]"
+                />
+                <button type="submit" class="px-3.5 py-2 rounded-2xl bg-[#E6B88A] text-[#0D0A09] text-xs font-bold shrink-0">
+                  Ping
+                </button>
+              </form>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" id="we-are-talking-btn" class="py-2.5 px-3 rounded-2xl ${
+                gl.talkingNow
+                  ? "bg-emerald-400 text-[#07150E]"
+                  : "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/30"
+              } text-xs font-bold transition">
+                ${gl.talkingNow ? "✓ Talking Now" : "We’re Talking!"}
+              </button>
+              <button type="button" id="end-pass-btn" class="py-2.5 px-3 rounded-2xl bg-[#261B15] hover:bg-rose-950/50 text-xs font-semibold text-amber-200/80 hover:text-rose-200 transition">
+                Close Pass
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderProfile(container) {
+        const m = state.myCard;
+        container.innerHTML = `
+          <div class="space-y-3 animate-float-in">
+            <div>
+              <h2 class="font-display text-xl text-amber-50">My Live Card</h2>
+              <p class="text-xs text-amber-200/60">How guests in the room see your cue</p>
+            </div>
+
+            <!-- Live Preview -->
+            <div class="p-3.5 rounded-3xl bg-[#1E1611] border border-[#E6B88A]/25 space-y-2">
+              <div class="flex items-center gap-3">
+                <img src="${m.avatar}" alt="${escapeHtml(m.name)}" class="w-12 h-12 rounded-2xl object-cover shrink-0" />
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-sm font-bold text-amber-50 truncate">${escapeHtml(m.name)}, ${m.age}</p>
+                    <span class="px-2 py-0.5 rounded-full bg-[#E6B88A]/20 text-[#E6B88A] text-[10px] font-bold">${escapeHtml(m.intent)}</span>
+                  </div>
+                  <p class="text-[11px] text-amber-200/70 truncate">${escapeHtml(m.gender)} · Interested in ${escapeHtml((m.interestedIn || []).join(" & ") || "Any")}</p>
+                </div>
+              </div>
+              <p class="text-xs text-amber-100/90 bg-[#271C16] p-2.5 rounded-2xl">${escapeHtml(m.spotCue)}</p>
+            </div>
+
+            <!-- Editable Fields -->
+            <div class="p-3.5 rounded-3xl bg-[#1A130F] border border-amber-200/12 space-y-3">
+              <div class="grid grid-cols-3 gap-2">
+                <div class="col-span-2">
+                  <label class="block text-[11px] text-amber-200/70 mb-1">First Name</label>
+                  <input id="my-name-input" type="text" maxlength="24" value="${escapeHtml(m.name)}" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-amber-200/70 mb-1">Age</label>
+                  <input id="my-age-input" type="number" min="18" max="99" value="${m.age}" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">My Gender</label>
+                <div class="grid grid-cols-2 gap-2">
+                  ${GENDERS.map(
+                    (g) => `<button type="button" data-my-gender="${g}" class="my-gender-btn py-2 rounded-xl text-xs font-semibold border transition ${
+                      m.gender === g
+                        ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A]"
+                        : "bg-[#241A14] text-amber-100 border-amber-200/12"
+                    }">${g}</button>`
+                  ).join("")}
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">Interested In</label>
+                <div class="grid grid-cols-2 gap-2">
+                  ${INTERESTED_OPTIONS.map((opt) => {
+                    const active = (m.interestedIn || []).includes(opt);
+                    return `<button type="button" data-my-interested="${opt}" class="my-interested-btn py-2 rounded-xl text-xs font-semibold border transition ${
+                      active
+                        ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A]"
+                        : "bg-[#241A14] text-amber-100 border-amber-200/12"
+                    }">${opt}</button>`;
+                  }).join("")}
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">Intent / Vibe</label>
+                <div class="flex flex-wrap gap-1.5">
+                  ${INTENTS.map(
+                    (it) => `<button type="button" data-my-intent="${escapeHtml(it)}" class="my-intent-btn px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition ${
+                      m.intent === it
+                        ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A]"
+                        : "bg-[#241A14] text-amber-100 border-amber-200/12"
+                    }">${escapeHtml(it)}</button>`
+                  ).join("")}
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">Spot Cue (Table, Outfit, Drink)</label>
+                <input id="my-spot-input" type="text" maxlength="120" value="${escapeHtml(m.spotCue)}" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
+              </div>
+
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">Conversation Starter</label>
+                <input id="my-prompt-input" type="text" maxlength="120" value="${escapeHtml(m.prompt)}" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
+              </div>
+
+              <button type="button" id="save-my-card-btn" class="w-full py-2.5 rounded-2xl bg-[#E6B88A] hover:bg-[#EFC69C] text-[#0D0A09] text-xs font-bold transition">
+                Save Live Card
+              </button>
+            </div>
+
+            <button type="button" id="open-live-from-card" class="w-full text-left p-3.5 rounded-3xl bg-[#1A130F] border border-emerald-400/20 hover:bg-[#211813] transition">
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-xs font-semibold text-emerald-300">Live Room Sync</p>
+                  <p class="text-[11px] text-amber-200/65 truncate">${escapeHtml(Live.getStatus().status === "live" ? "Supabase Realtime" : "Local / Multi-Tab")} · Room ${escapeHtml(Live.getConfig().room)}</p>
+                </div>
+                <span class="text-[11px] font-semibold text-[#E6B88A]">Configure ›</span>
+              </div>
+            </button>
+          </div>
+        `;
+      }
+
+      function renderMainStage() {
+        const main = document.getElementById("main-stage");
+        if (!main) return;
+        // Live updates can re-render at any time: keep whatever the person is typing
+        const active = document.activeElement;
+        const keep =
+          active && active.tagName === "INPUT" && active.id && main.contains(active)
+            ? { id: active.id, value: active.value, pos: active.selectionStart }
+            : null;
+        if (state.tab === "inbox") {
+          renderInbox(main);
+        } else if (state.tab === "greenlight") {
+          renderGreenlightPass(main);
+        } else if (state.tab === "profile") {
+          renderProfile(main);
+        } else {
+          renderDiscover(main);
+        }
+        if (keep) {
+          const el = document.getElementById(keep.id);
+          if (el) {
+            el.value = keep.value;
+            el.focus();
+            try {
+              el.setSelectionRange(keep.pos, keep.pos);
+            } catch (_e) {}
+          }
+        }
+      }
+
+      function renderVenueSheet() {
+        const list = document.getElementById("venue-list");
+        const availBtn = document.getElementById("toggle-available-btn");
+        if (availBtn) {
+          availBtn.textContent = state.available ? "Open" : "Invisible";
+          availBtn.className = state.available
+            ? "px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-400/20 text-emerald-300 border-emerald-400/35 border"
+            : "px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-200 border-amber-300/25 border";
+        }
+        if (!list) return;
+        list.innerHTML = VENUES.map((v) => {
+          const active = v.id === state.venueId;
+          const liveCount = liveGuestsInVenue(v.id).length;
+          const count = (state.showDemo !== false ? INITIAL_PROFILES.filter((p) => p.venueId === v.id).length : 0) + liveCount;
+          return `
+            <button type="button" data-select-venue="${v.id}" class="w-full text-left p-3 rounded-2xl border transition ${
+              active
+                ? "bg-[#2A1E17] border-[#E6B88A]/50"
+                : "bg-[#211813] hover:bg-[#271C16] border-amber-200/10"
+            }">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-bold text-amber-50">${escapeHtml(v.name)}</p>
+                <span class="text-[11px] font-semibold text-[#E6B88A]">${count} guests${liveCount ? ` · <span class="text-emerald-300">${liveCount} live</span>` : ""}</span>
+              </div>
+              <p class="text-[11px] text-amber-200/65 mt-0.5">${escapeHtml(v.neighborhood)} · ${escapeHtml(v.vibe)}</p>
+            </button>
+          `;
+        }).join("");
+      }
+
+      function renderFilterSheet() {
+        const f = state.filters;
+        const minEl = document.getElementById("age-min-input");
+        const maxEl = document.getElementById("age-max-input");
+        const readout = document.getElementById("filter-age-readout");
+        const shieldEl = document.getElementById("shield-toggle-input");
+        const intentMatchEl = document.getElementById("intent-match-input");
+        const countEl = document.getElementById("filter-room-count");
+
+        if (minEl) minEl.value = String(f.minAge);
+        if (maxEl) maxEl.value = String(f.maxAge);
+        if (readout) readout.textContent = `${f.minAge} – ${f.maxAge}`;
+        if (shieldEl) shieldEl.checked = Boolean(f.mutualShield);
+        if (intentMatchEl) intentMatchEl.checked = Boolean(f.requireIntentMatch);
+
+        const gWrap = document.getElementById("filter-gender-chips");
+        if (gWrap) {
+          gWrap.innerHTML = ["Any", ...GENDERS]
+            .map((label) => {
+              const selected = label === "Any" ? f.genders.length === 0 : f.genders.includes(label);
+              return `<button type="button" data-filter-gender="${label}" class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                selected
+                  ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A]"
+                  : "bg-[#231914] text-amber-100 border-amber-200/12"
+              }">${label}</button>`;
+            })
+            .join("");
+        }
+
+        const iWrap = document.getElementById("filter-interested-chips");
+        if (iWrap) {
+          iWrap.innerHTML = ["Any", ...INTERESTED_OPTIONS]
+            .map((label) => {
+              const selected = label === "Any" ? f.interestedIn.length === 0 : f.interestedIn.includes(label);
+              return `<button type="button" data-filter-interested="${label}" class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                selected
+                  ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A]"
+                  : "bg-[#231914] text-amber-100 border-amber-200/12"
+              }">${label}</button>`;
+            })
+            .join("");
+        }
+
+        const vWrap = document.getElementById("filter-intent-chips");
+        if (vWrap) {
+          vWrap.innerHTML = ["Any", ...INTENTS]
+            .map((label) => {
+              const selected = label === "Any" ? f.intents.length === 0 : f.intents.includes(label);
+              return `<button type="button" data-filter-intent="${escapeHtml(label)}" class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                selected
+                  ? "bg-[#E6B88A] text-[#0D0A09] border-[#E6B88A]"
+                  : "bg-[#231914] text-amber-100 border-amber-200/12"
+              }">${escapeHtml(label)}</button>`;
+            })
+            .join("");
+        }
+
+        if (countEl) {
+          const matches = getDiscoverCandidates().length;
+          countEl.textContent = `${matches} guest${matches === 1 ? "" : "s"} in ${getVenueById(state.venueId).name} match these filters`;
+        }
+      }
+
+      function renderSoundPopover() {
+        const presets = [
+          { id: "marimba", label: "Warm Marimba", sub: "Gentle woody chord" },
+          { id: "glass", label: "Soft Glass", sub: "Crisp two-note bell" },
+          { id: "velvet", label: "Velvet Pulse", sub: "Low warm triad" },
+          { id: "silent", label: "Silent Café", sub: "Visual only" }
+        ];
+        const list = document.getElementById("sound-preset-list");
+        const volSlider = document.getElementById("sound-vol-slider");
+        const volLabel = document.getElementById("sound-vol-label");
+
+        if (list) {
+          list.innerHTML = presets
+            .map((pr) => {
+              const active = state.sound.preset === pr.id;
+              return `<button type="button" data-sound-preset="${pr.id}" class="w-full text-left px-3 py-2 rounded-xl border flex items-center justify-between transition ${
+                active
+                  ? "bg-[#2D2119] border-[#E6B88A]/50 text-amber-50"
+                  : "bg-[#221813] border-amber-200/10 text-amber-200/75 hover:text-amber-100"
+              }">
+                <div>
+                  <p class="text-xs font-semibold">${pr.label}</p>
+                  <p class="text-[10px] text-amber-200/55">${pr.sub}</p>
+                </div>
+                <span class="text-xs text-[#E6B88A]">${active ? "✓" : ""}</span>
+              </button>`;
+            })
+            .join("");
+        }
+        if (volSlider) volSlider.value = String(state.sound.volume);
+        if (volLabel) volLabel.textContent = `${state.sound.volume}%`;
+      }
+
+      function renderAll() {
+        renderHeaderAndBadges();
+        renderMainStage();
+        renderVenueSheet();
+        renderFilterSheet();
+        renderSoundPopover();
+        renderLiveStatus();
+      }
+
+      function openSheet(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove("hidden");
+      }
+
+      function closeSheet(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add("hidden");
+      }
+
+      function toggleArrayItem(arr, item) {
+        const idx = arr.indexOf(item);
+        if (idx >= 0) arr.splice(idx, 1);
+        else arr.push(item);
+      }
+
+      // Event delegation for dynamic & static controls
+      document.addEventListener("click", (event) => {
+        const target = event.target.closest("button");
+        if (!target) return;
+
+        // Navigation tabs
+        if (target.matches(".nav-tab") && target.dataset.tab) {
+          state.tab = target.dataset.tab;
+          saveState(false);
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+
+        // Live Sync sheet
+        if (target.id === "open-live-btn" || target.id === "open-live-from-card") {
+          renderLiveSheetInputs();
+          openSheet("live-sheet");
+          return;
+        }
+        if (target.id === "close-live-sheet") {
+          closeSheet("live-sheet");
+          renderMainStage();
+          return;
+        }
+        if (target.id === "live-connect-btn" || target.id === "live-local-btn") {
+          const url = (document.getElementById("live-url-input")?.value || "").trim().replace(/\/+$/, "");
+          const key = (document.getElementById("live-key-input")?.value || "").trim();
+          const room = sanitizeRoom(document.getElementById("live-room-input")?.value || "");
+          const roomEl = document.getElementById("live-room-input");
+          if (roomEl) roomEl.value = room;
+          if (target.id === "live-connect-btn") {
+            if (!/^https:\/\/[^\s/]+/i.test(url) || !key) {
+              showToast("Paste your Supabase Project URL (https://…) and anon key first");
+              return;
+            }
+            Live.configure({ url, key, room, enabled: true });
+            showToast(`Connecting to room ${room}…`);
+          } else {
+            Live.configure({ url, key, room, enabled: false });
+            showToast(`Local sync · room ${room}`);
+          }
+          renderAll();
+          return;
+        }
+        if (target.id === "live-copy-sql-btn") {
+          copyText(CUE_SQL)
+            .then(() => showToast("SQL copied · paste it in Supabase SQL Editor"))
+            .catch(() => showToast("Select the SQL text above and copy it manually"));
+          return;
+        }
+
+        // Top bar sheets
+        if (target.id === "venue-switcher-btn") {
+          renderVenueSheet();
+          openSheet("venue-sheet");
+          return;
+        }
+        if (target.id === "close-venue-sheet") {
+          closeSheet("venue-sheet");
+          return;
+        }
+        if (target.id === "toggle-available-btn") {
+          state.available = !state.available;
+          saveState(true);
+          renderHeaderAndBadges();
+          renderVenueSheet();
+          renderMainStage();
+          showToast(state.available ? "You’re now open to approach" : "Invisible mode enabled");
+          return;
+        }
+        if (target.dataset.selectVenue) {
+          state.venueId = target.dataset.selectVenue;
+          saveState(true);
+          closeSheet("venue-sheet");
+          renderAll();
+          showToast(`Checked into ${getVenueById(state.venueId).name}`);
+          return;
+        }
+
+        if (target.id === "open-filters-btn" || target.id === "inline-filter-btn" || target.id === "inbox-filter-btn" || target.id === "open-filters-empty-btn") {
+          renderFilterSheet();
+          openSheet("filters-sheet");
+          return;
+        }
+        if (target.id === "close-filters-sheet") {
+          closeSheet("filters-sheet");
+          saveState(false);
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+        if (target.id === "reset-filters-btn") {
+          state.filters = cloneDefault().filters;
+          saveState(false);
+          renderFilterSheet();
+          renderHeaderAndBadges();
+          renderMainStage();
+          showToast("Room filters reset");
+          return;
+        }
+
+        if (target.dataset.filterGender) {
+          const val = target.dataset.filterGender;
+          state.filters.genders = val === "Any" ? [] : [val];
+          saveState(false);
+          renderFilterSheet();
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+
+        if (target.dataset.filterInterested) {
+          const val = target.dataset.filterInterested;
+          if (val === "Any") {
+            state.filters.interestedIn = [];
+          } else {
+            toggleArrayItem(state.filters.interestedIn, val);
+          }
+          saveState(false);
+          renderFilterSheet();
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+
+        if (target.dataset.filterIntent) {
+          const val = target.dataset.filterIntent;
+          if (val === "Any") {
+            state.filters.intents = [];
+          } else {
+            toggleArrayItem(state.filters.intents, val);
+          }
+          saveState(false);
+          renderFilterSheet();
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+
+        if (target.matches(".quick-intent-chip")) {
+          const val = target.dataset.quickIntent || "";
+          state.filters.intents = val ? [val] : [];
+          saveState(false);
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+
+        // Sound popover
+        if (target.id === "open-sound-btn") {
+          renderSoundPopover();
+          openSheet("sound-popover");
+          return;
+        }
+        if (target.id === "close-sound-popover") {
+          closeSheet("sound-popover");
+          return;
+        }
+        if (target.dataset.soundPreset) {
+          state.sound.preset = target.dataset.soundPreset;
+          saveState(false);
+          renderSoundPopover();
+          SoundEngine.playGreenlight(state.sound.preset);
+          return;
+        }
+        if (target.id === "preview-chime-btn") {
+          SoundEngine.playGreenlight(state.sound.preset);
+          return;
+        }
+
+        // Discover actions
+        if (target.id === "enable-presence-btn") {
+          state.available = true;
+          saveState(true);
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+        if (target.id === "reset-deck-btn") {
+          state.swipedIds = [];
+          state.sentCues = [];
+          saveState(true);
+          renderMainStage();
+          showToast("Room deck refreshed");
+          return;
+        }
+        if (target.id === "undo-swipe-btn") {
+          const last = state.swipedIds.pop();
+          if (last) {
+            SoundEngine.playTap("undo");
+            saveState(true);
+            renderMainStage();
+            showToast("Undid last pass");
+          }
+          return;
+        }
+        if (target.id === "pass-card-btn") {
+          const candidates = getDiscoverCandidates();
+          const person = candidates.find((c) => c.id === target.dataset.pid) || candidates[0];
+          if (person) {
+            state.swipedIds.push(person.id);
+            SoundEngine.playTap("pass");
+            saveState(false);
+            renderMainStage();
+          }
+          return;
+        }
+        if (target.id === "send-cue-btn") {
+          const candidates = getDiscoverCandidates();
+          const person = candidates.find((c) => c.id === target.dataset.pid) || candidates[0];
+          if (!person) return;
+          if (person.live) {
+            // They already cued you? Sending one back is mutual → instant Greenlight
+            const theirCue = state.incomingCues.find((c) => c.live && c.fromGuestId === person.guestId);
+            if (theirCue) {
+              approveLiveCue(theirCue);
+              return;
+            }
+            Live.sendSignal(person.guestId, "cue", { card: myCardPayload(), note: state.myCard.prompt });
+            state.sentCues.unshift({ ...person, sentAt: Date.now() });
+            SoundEngine.playTap("cue");
+            saveState(false);
+            renderHeaderAndBadges();
+            renderMainStage();
+            showToast(`Live Cue sent to ${person.name}`);
+          } else if (person.preMatched) {
+            activateGreenlight(person);
+          } else {
+            state.sentCues.unshift({ ...person, sentAt: Date.now() });
+            SoundEngine.playTap("cue");
+            saveState(true);
+            renderHeaderAndBadges();
+            renderMainStage();
+            showToast(`Discreet Cue sent to ${person.name}`);
+          }
+          return;
+        }
+
+        // Greenlight overlay buttons
+        if (target.id === "replay-greenlight-sound") {
+          SoundEngine.playGreenlight(state.sound.preset);
+          return;
+        }
+        if (target.id === "dismiss-greenlight-btn") {
+          const ov = document.getElementById("greenlight-overlay");
+          if (ov) ov.classList.add("hidden");
+          renderMainStage();
+          return;
+        }
+        if (target.id === "go-to-pass-btn") {
+          const ov = document.getElementById("greenlight-overlay");
+          if (ov) ov.classList.add("hidden");
+          state.tab = "greenlight";
+          saveState(false);
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+
+        // Inbox actions
+        if (target.id === "sim-incoming-btn") {
+          const sampleNames = ["Aria", "Devon", "Nadia", "Leo", "Zoe", "Owen"];
+          const pickName = sampleNames[Math.floor(Math.random() * sampleNames.length)];
+          const pickGender = GENDERS[Math.floor(Math.random() * GENDERS.length)];
+          const pickIntent = INTENTS[Math.floor(Math.random() * INTENTS.length)];
+          const pickAge = Math.floor(Math.random() * 14) + 24;
+          const initials = pickName.slice(0, 2).toUpperCase();
+          state.incomingCues.unshift({
+            id: "inc-" + Date.now(),
+            venueId: state.venueId,
+            name: pickName,
+            age: pickAge,
+            gender: pickGender,
+            interestedIn: [state.myCard.gender || "Man"],
+            intent: pickIntent,
+            distance: `~${Math.floor(Math.random() * 9) + 5}m away`,
+            spotCue: "Near the espresso machine · Casual jacket · Latte",
+            note: "Hey! Noticed you're settled in—up for a quick hello if you're free?",
+            icebreaker: `Hi ${state.myCard.name}! Good energy in here today.`,
+            avatar: makePortrait(initials, "#2C2019", "#E6B88A", "IN ROOM")
+          });
+          SoundEngine.playTap("cue");
+          saveState(true);
+          renderHeaderAndBadges();
+          renderMainStage();
+          showToast(`New Cue received from ${pickName}`);
+          return;
+        }
+
+        if (target.dataset.declineCue) {
+          const id = target.dataset.declineCue;
+          const declined = state.incomingCues.find((c) => c.id === id);
+          if (declined && declined.live) Live.sendSignal(declined.fromGuestId, "decline", {});
+          state.incomingCues = state.incomingCues.filter((c) => c.id !== id);
+          SoundEngine.playTap("pass");
+          saveState(true);
+          renderHeaderAndBadges();
+          renderMainStage();
+          showToast("Passed discreetly");
+          return;
+        }
+
+        if (target.dataset.approveCue) {
+          const id = target.dataset.approveCue;
+          const cue = state.incomingCues.find((c) => c.id === id);
+          if (cue && cue.live) {
+            approveLiveCue(cue);
+          } else if (cue) {
+            state.incomingCues = state.incomingCues.filter((c) => c.id !== id);
+            activateGreenlight(cue);
+          }
+          return;
+        }
+
+        // Greenlight Pass actions
+        if (target.id === "go-discover-from-pass") {
+          state.tab = "discover";
+          saveState(false);
+          renderHeaderAndBadges();
+          renderMainStage();
+          return;
+        }
+        if (target.id === "we-are-talking-btn" && state.greenlight) {
+          state.greenlight.talkingNow = !state.greenlight.talkingNow;
+          if (state.greenlight.live) {
+            Live.sendSignal(state.greenlight.peerGuestId, "ping", {
+              greenlightId: state.greenlight.id,
+              action: "talking",
+              talkingNow: state.greenlight.talkingNow
+            });
+            Live.upsertGreenlight(state.greenlight);
+          }
+          SoundEngine.playTap("cue");
+          saveState(false);
+          renderMainStage();
+          showToast(state.greenlight.talkingNow ? "Timer paused · Enjoy the chat!" : "Timer resumed");
+          return;
+        }
+        if (target.id === "end-pass-btn") {
+          const gl = state.greenlight;
+          if (gl && gl.live) {
+            Live.sendSignal(gl.peerGuestId, "ping", { greenlightId: gl.id, action: "close" });
+            Live.upsertGreenlight({ ...gl, closed: true });
+          }
+          state.greenlight = null;
+          saveState(true);
+          renderHeaderAndBadges();
+          renderMainStage();
+          showToast("Greenlight Pass closed");
+          return;
+        }
+
+        // My Card edits
+        if (target.dataset.myGender) {
+          state.myCard.gender = target.dataset.myGender;
+          saveState(true);
+          renderMainStage();
+          return;
+        }
+        if (target.dataset.myInterested) {
+          const opt = target.dataset.myInterested;
+          if (!Array.isArray(state.myCard.interestedIn)) state.myCard.interestedIn = [];
+          toggleArrayItem(state.myCard.interestedIn, opt);
+          saveState(true);
+          renderMainStage();
+          return;
+        }
+        if (target.dataset.myIntent) {
+          state.myCard.intent = target.dataset.myIntent;
+          saveState(true);
+          renderMainStage();
+          return;
+        }
+        if (target.id === "save-my-card-btn") {
+          const nameEl = document.getElementById("my-name-input");
+          const ageEl = document.getElementById("my-age-input");
+          const spotEl = document.getElementById("my-spot-input");
+          const promptEl = document.getElementById("my-prompt-input");
+          if (nameEl && nameEl.value.trim()) state.myCard.name = nameEl.value.trim();
+          if (ageEl) {
+            const parsedAge = parseInt(ageEl.value, 10);
+            if (!Number.isNaN(parsedAge) && parsedAge >= 18 && parsedAge <= 99) {
+              state.myCard.age = parsedAge;
+            }
+          }
+          if (spotEl && spotEl.value.trim()) state.myCard.spotCue = spotEl.value.trim();
+          if (promptEl && promptEl.value.trim()) state.myCard.prompt = promptEl.value.trim();
+          state.myCard.avatar = makePortrait(
+            state.myCard.name.slice(0, 2).toUpperCase() || "ME",
+            "#2C221B",
+            "#E6B88A",
+            "MY LIVE CARD"
+          );
+          SoundEngine.playTap("cue");
+          saveState(true);
+          renderMainStage();
+          showToast("Live card updated");
+        }
+      });
+
+      // Range sliders & checkboxes
+      document.addEventListener("input", (event) => {
+        const el = event.target;
+        if (!el) return;
+
+        if (el.id === "age-min-input" || el.id === "age-max-input") {
+          const minVal = parseInt(document.getElementById("age-min-input")?.value || "21", 10);
+          const maxVal = parseInt(document.getElementById("age-max-input")?.value || "38", 10);
+          state.filters.minAge = Math.min(minVal, maxVal);
+          state.filters.maxAge = Math.max(minVal, maxVal);
+          saveState(false);
+          renderFilterSheet();
+          renderHeaderAndBadges();
+        }
+
+        if (el.id === "sound-vol-slider") {
+          state.sound.volume = parseInt(el.value || "55", 10);
+          const lbl = document.getElementById("sound-vol-label");
+          if (lbl) lbl.textContent = `${state.sound.volume}%`;
+          saveState(false);
+        }
+      });
+
+      document.addEventListener("change", (event) => {
+        const el = event.target;
+        if (!el) return;
+        if (el.id === "shield-toggle-input") {
+          state.filters.mutualShield = Boolean(el.checked);
+          saveState(false);
+          renderFilterSheet();
+          renderMainStage();
+        }
+        if (el.id === "intent-match-input") {
+          state.filters.requireIntentMatch = Boolean(el.checked);
+          saveState(false);
+          renderFilterSheet();
+        }
+        if (el.id === "live-demo-toggle") {
+          state.showDemo = Boolean(el.checked);
+          saveState(false);
+          renderAll();
+        }
+      });
+
+      // Pre-approach ping submission
+      document.addEventListener("submit", (event) => {
+        if (event.target && event.target.id === "ping-form") {
+          event.preventDefault();
+          if (!state.greenlight) return;
+          const input = document.getElementById("ping-input");
+          const text = (input && input.value ? input.value : input?.placeholder || "").trim();
+          if (!text) return;
+
+          state.greenlight.messages = state.greenlight.messages || [];
+          state.greenlight.messages.push({ sender: "me", text: text.slice(0, 120), time: "Now" });
+          if (input) input.value = "";
+          SoundEngine.playTap("cue");
+          saveState(false);
+          renderMainStage();
+
+          if (state.greenlight.live) {
+            Live.sendSignal(state.greenlight.peerGuestId, "ping", { greenlightId: state.greenlight.id, action: "msg", text: text.slice(0, 120) });
+            Live.upsertGreenlight(state.greenlight);
+            return; // a real person replies
+          }
+
+          // Simulated room reply (demo guests only)
+          setTimeout(() => {
+            if (!state.greenlight) return;
+            state.greenlight.messages.push({
+              sender: "them",
+              text: `Sounds good—I'm right at ${state.greenlight.profile.spotCue.split("·")[0].trim()}.`,
+              time: "Just now"
+            });
+            SoundEngine.playTap("cue");
+            saveState(true);
+            if (state.tab === "greenlight") renderMainStage();
+          }, 900);
+        }
+      });
+
+      // Live countdown tick every second for Greenlight Pass
+      setInterval(() => {
+        if (state.tab === "greenlight" && state.greenlight && !state.greenlight.talkingNow) {
+          const cd = document.getElementById("greenlight-countdown");
+          if (cd) {
+            cd.textContent = formatRemaining(state.greenlight.expiresAt - Date.now());
+          }
+        }
+      }, 1000);
+
+      // Expose a clean render entry point and mount immediately
+      window.renderApp = renderAll;
+
+      // Register an inline Web App Manifest & Service Worker for standalone mobile install + offline caching
+      function setupPwaSupport() {
+        try {
+          const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+            <rect width="512" height="512" rx="116" fill="#140F0C"/>
+            <circle cx="256" cy="256" r="148" fill="none" stroke="#E6B88A" stroke-width="20"/>
+            <circle cx="256" cy="256" r="54" fill="#34D399"/>
+          </svg>`;
+          const iconUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconSvg);
+
+          const manifestObj = {
+            name: "Cue — In-Venue Connection",
+            short_name: "Cue",
+            description: "Discreet real-time mutual approach app for cafés and lounges.",
+            start_url: "./",
+            scope: "./",
+            display: "standalone",
+            orientation: "portrait",
+            background_color: "#0D0A09",
+            theme_color: "#140F0C",
+            icons: [
+              {
+                src: iconUrl,
+                sizes: "any",
+                type: "image/svg+xml",
+                purpose: "any maskable"
+              }
+            ]
+          };
+
+          const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
+          const manifestUrl = URL.createObjectURL(manifestBlob);
+          const manifestLink = document.getElementById("cue-manifest-link");
+          if (manifestLink) {
+            manifestLink.href = manifestUrl;
+          }
+          const appleIcon = document.getElementById("cue-apple-icon");
+          if (appleIcon) {
+            appleIcon.href = iconUrl;
+          }
+        } catch (_manifestErr) {}
+
+        try {
+          if ("serviceWorker" in navigator && typeof Blob !== "undefined" && typeof URL !== "undefined") {
+            const swCode = `
+              const CACHE_NAME = "cue-pwa-cache-v1";
+              self.addEventListener("install", (event) => {
+                self.skipWaiting();
+                event.waitUntil(
+                  caches.open(CACHE_NAME).then((cache) => {
+                    const targets = [self.registration.scope];
+                    if (self.location && self.location.href) targets.push(self.location.href);
+                    return cache.addAll(targets).catch(() => {});
+                  })
+                );
+              });
+              self.addEventListener("activate", (event) => {
+                event.waitUntil(
+                  caches.keys().then((keys) =>
+                    Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+                  ).then(() => self.clients.claim())
+                );
+              });
+              self.addEventListener("fetch", (event) => {
+                if (event.request.method !== "GET") return;
+                event.respondWith(
+                  fetch(event.request)
+                    .then((response) => {
+                      if (response && response.ok && response.type === "basic") {
+                        const copy = response.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+                      }
+                      return response;
+                    })
+                    .catch(() => caches.match(event.request).then((cached) => cached || caches.match("./")))
+                );
+              });
+            `;
+            const swBlob = new Blob([swCode], { type: "application/javascript" });
+            const swUrl = URL.createObjectURL(swBlob);
+            window.addEventListener("load", () => {
+              navigator.serviceWorker.register(swUrl).catch(() => {});
+            });
+          }
+        } catch (_swErr) {}
+      }
+
+      setupPwaSupport();
+
+      function boot() {
+        renderAll();
+        Live.start();
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", boot);
+      } else {
+        boot();
+      }
+    })();
+  </script>
+</body>
+</html>
