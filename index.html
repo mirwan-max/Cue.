@@ -436,6 +436,43 @@
       </div>
     </div>
 
+    <!-- Report / Block Sheet -->
+    <div id="safety-sheet" class="hidden absolute inset-0 z-[45] bg-black/75 backdrop-blur-xs flex items-end">
+      <div class="w-full rounded-t-3xl bg-[#1A130F] border-t border-rose-300/20 p-4 space-y-3 max-h-[90%] overflow-y-auto animate-float-in">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-3 min-w-0">
+            <img id="safety-avatar" src="" alt="" class="w-11 h-11 rounded-2xl object-cover bg-[#271C16] shrink-0" />
+            <div class="min-w-0">
+              <p class="text-[11px] uppercase tracking-wider text-rose-200/70 font-semibold">Safety</p>
+              <h2 id="safety-title" class="font-display text-lg text-amber-50 truncate">Report or block</h2>
+            </div>
+          </div>
+          <button type="button" id="close-safety-sheet" class="shrink-0 px-3 py-1.5 rounded-xl bg-[#261C16] text-xs text-amber-100 hover:bg-[#32251D]">Cancel</button>
+        </div>
+        <p class="text-[11px] text-amber-200/65 leading-relaxed">Reports are private. They won't know it was you.</p>
+        <div>
+          <p class="text-xs font-medium text-amber-100 mb-1.5">What's wrong?</p>
+          <div id="safety-reasons" class="flex flex-wrap gap-1.5"></div>
+        </div>
+        <div>
+          <label for="safety-details" class="block text-[11px] text-amber-200/70 mb-1">Anything else we should know? (optional)</label>
+          <textarea id="safety-details" rows="2" maxlength="400" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50 placeholder:text-amber-200/35" placeholder="What happened"></textarea>
+        </div>
+        <label class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#231914] border border-amber-200/10 cursor-pointer">
+          <span>
+            <span class="block text-xs font-medium text-amber-100">Also block them</span>
+            <span class="block text-[11px] text-amber-200/60">You'll disappear from each other's Cue</span>
+          </span>
+          <input id="safety-also-block" type="checkbox" checked class="w-4 h-4 accent-rose-400 rounded cursor-pointer" />
+        </label>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="safety-block-only-btn" class="py-2.5 rounded-2xl bg-[#261C16] hover:bg-[#32251D] border border-amber-200/12 text-xs font-semibold text-amber-100">Block only</button>
+          <button type="button" id="safety-report-btn" class="py-2.5 rounded-2xl bg-rose-400 hover:bg-rose-300 text-[#1A0A0D] text-xs font-bold disabled:opacity-40" disabled>Send report</button>
+        </div>
+        <p class="text-center text-[10px] text-amber-200/45">In danger right now? Tell venue staff or call local emergency services.</p>
+      </div>
+    </div>
+
     <!-- Greenlight Celebration Overlay -->
     <div id="greenlight-overlay" class="hidden absolute inset-0 z-50 bg-[#0A130F]/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
       <div class="relative flex items-center justify-center mb-5">
@@ -913,7 +950,10 @@
         ],
         greenlight: null, // { id, live, peerGuestId, guestA, guestB, profile, startedAt, expiresAt, talkingNow, messages: [] }
         showDemo: true,
-        handledSignalIds: []
+        handledSignalIds: [],
+        blockedGuests: [], // [{ key, guestId, profileId, name, at }]
+        blockedBy: [], // guest ids that blocked this guest (they're hidden too)
+        localReports: [] // reports saved while not connected to Supabase
       };
 
       function cloneDefault() {
@@ -946,6 +986,9 @@
           if (!Array.isArray(next.sentCues)) next.sentCues = [];
           if (!Array.isArray(next.swipedIds)) next.swipedIds = [];
           if (!Array.isArray(next.handledSignalIds)) next.handledSignalIds = [];
+          if (!Array.isArray(next.blockedGuests)) next.blockedGuests = [];
+          if (!Array.isArray(next.blockedBy)) next.blockedBy = [];
+          if (!Array.isArray(next.localReports)) next.localReports = [];
           if (seeded) {
             // A new window is a new guest: keep settings, drop another window's live conversations
             next.greenlight = next.greenlight && !next.greenlight.live ? next.greenlight : null;
@@ -1019,18 +1062,24 @@
             !state.swipedIds.includes(p.id) &&
             !state.sentCues.some((c) => c.id === p.id) &&
             !(state.greenlight && state.greenlight.profile && state.greenlight.profile.id === p.id) &&
+            !isBlocked(p.guestId, p.id) &&
             matchesFilters(p)
         );
       }
 
+      function isBlocked(guestId, profileId) {
+        return state.blockedGuests.some((b) => (guestId && b.guestId === guestId) || (profileId && b.profileId === profileId)) ||
+          (guestId ? state.blockedBy.includes(guestId) : false);
+      }
+
       function getVisibleIncomingCues() {
-        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId);
+        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId && !isBlocked(c.fromGuestId, c.id));
         if (!state.filters.mutualShield) return inVenue;
         return inVenue.filter((c) => matchesFilters(c));
       }
 
       function getShieldedIncomingCount() {
-        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId);
+        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId && !isBlocked(c.fromGuestId, c.id));
         if (!state.filters.mutualShield) return 0;
         return inVenue.filter((c) => !matchesFilters(c)).length;
       }
@@ -1183,7 +1232,27 @@ end $$;
 
 -- Newer Supabase projects don't auto-grant table access to the public (anon) key
 grant usage on schema public to anon, authenticated;
-grant select, insert, update, delete on public.cue_room_presence, public.cue_signals, public.cue_greenlights to anon, authenticated;`;
+grant select, insert, update, delete on public.cue_room_presence, public.cue_signals, public.cue_greenlights to anon, authenticated;
+
+-- Safety reports: guests can file them, but nobody can read them through the app (review in the dashboard)
+create table if not exists public.cue_reports (
+  id text primary key,
+  room_code text not null,
+  venue_id text not null,
+  reporter_guest_id text not null,
+  reported_guest_id text,
+  reported_profile_id text not null,
+  reason text not null,
+  details text not null default '',
+  snapshot jsonb not null default '{}'::jsonb,
+  status text not null default 'open',
+  created_at timestamptz not null default now()
+);
+alter table public.cue_reports enable row level security;
+drop policy if exists "cue_reports_insert_only" on public.cue_reports;
+create policy "cue_reports_insert_only" on public.cue_reports
+  for insert to anon, authenticated with check (true);
+grant insert on public.cue_reports to anon, authenticated;`;
 
       const LIVE_CONFIG_KEY = "cue_live_config_v1";
       // Your project (publishable keys are safe in browser code when RLS is on)
@@ -1211,17 +1280,79 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
       }
 
       // Never trust a card that arrived over the network
+      // ───────── Content filter ─────────
+      // Profanity, slurs and explicit terms (EN + common Malay/Singlish). Matched on whole words after
+      // undoing simple l33t swaps, so "sh1t" and "F.U.C.K"-style spacing tricks are caught too.
+      const BLOCKED_TERMS = [
+        "fuck\\w*", "f+u+c+k+", "motherfuck\\w*", "shit\\w*", "bullshit", "bitch\\w*", "cunt\\w*", "dick(?:head)?s?",
+        "cocks?", "cocksuck\\w*", "puss(?:y|ies)", "twat\\w*", "wank\\w*", "whore\\w*", "slut\\w*", "bastard\\w*",
+        "asshole\\w*", "arsehole\\w*", "porn\\w*", "nudes?", "sex", "horny", "onlyfans", "blowjob\\w*", "dildo\\w*",
+        "rap(?:e|ed|es|ing)", "rapist\\w*", "nigg\\w*", "fags?", "faggot\\w*", "retard\\w*", "tranny", "chinks?", "spics?", "kikes?",
+        "paki", "keling", "kys", "kill yourself", "pukimak", "puki", "lancau", "kanina", "cibai", "chibai", "pantat"
+      ];
+      const LEET = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i" };
+      const BAD_RE = new RegExp("(^|[^a-z])(" + BLOCKED_TERMS.join("|") + ")(?=$|[^a-z])", "gi");
+      const CONTACT_RE = /(\+?\d[\d\s().-]{6,}\d)|(https?:\/\/\S+|www\.\S+)|([\w.+-]+@[\w-]+\.[\w.]+)|(\b[a-z0-9-]+\.(?:com|net|org|io|me|co|my|sg|app|link|ly|gg|xyz)\b)|((?:^|\s)@[a-z0-9_.]{3,})/gi;
+
+      function leetNormalize(str) {
+        return String(str || "").toLowerCase().replace(/[013457@$!]/g, (ch) => LEET[ch] || ch);
+      }
+      function despaced(str) {
+        // "f u c k" / "f.u.c.k" → "fuck" (only collapses runs of single letters)
+        return str.replace(/\b(?:[a-z][\s._*-]){2,}[a-z]\b/g, (m) => m.replace(/[\s._*-]/g, ""));
+      }
+      function hasProfanity(str) {
+        const n = leetNormalize(str);
+        BAD_RE.lastIndex = 0;
+        if (BAD_RE.test(n)) return true;
+        BAD_RE.lastIndex = 0;
+        return BAD_RE.test(despaced(n));
+      }
+      function hasContactInfo(str) {
+        CONTACT_RE.lastIndex = 0;
+        return CONTACT_RE.test(String(str || ""));
+      }
+      // Returns "" when OK, otherwise a short reason to show the person
+      function moderateText(str, opts) {
+        const o = opts || {};
+        if (hasProfanity(str)) return "Keep it friendly — that wording isn't allowed on Cue.";
+        if (o.noContact && hasContactInfo(str)) return "Share numbers, links and handles in person, not on your card.";
+        return "";
+      }
+      // Hide offending words in text that came from someone else
+      function maskText(str, opts) {
+        const o = opts || {};
+        let out = String(str || "");
+        const n = leetNormalize(out);
+        BAD_RE.lastIndex = 0;
+        let m;
+        const spans = [];
+        while ((m = BAD_RE.exec(n))) {
+          const start = m.index + m[1].length;
+          spans.push([start, start + m[2].length]);
+        }
+        for (let i = spans.length - 1; i >= 0; i--) {
+          out = out.slice(0, spans[i][0]) + "•••" + out.slice(spans[i][1]);
+        }
+        if (hasProfanity(out)) out = "•••"; // spaced-out tricks we couldn't pinpoint
+        if (o.noContact) out = out.replace(CONTACT_RE, " •••");
+        return out;
+      }
+
+      window.__cueFilter = { hasProfanity, hasContactInfo, maskText }; // used by automated tests
+
       function normalizeCard(raw) {
         const c = raw && typeof raw === "object" ? raw : {};
         const age = parseInt(c.age, 10);
+        const rawName = cleanStr(c.name, 24).trim();
         return {
-          name: cleanStr(c.name, 24).trim() || "Guest",
+          name: (rawName && !hasProfanity(rawName) && !hasContactInfo(rawName) ? rawName : "") || "Guest",
           age: Number.isFinite(age) ? Math.min(99, Math.max(18, age)) : 18,
           gender: GENDERS.includes(c.gender) ? c.gender : "Guest",
           interestedIn: Array.isArray(c.interestedIn) ? c.interestedIn.filter((x) => INTERESTED_OPTIONS.includes(x)) : [],
           intent: INTENTS.includes(c.intent) ? c.intent : INTENTS[0],
-          spotCue: cleanStr(c.spotCue, 120),
-          prompt: cleanStr(c.prompt, 120),
+          spotCue: maskText(cleanStr(c.spotCue, 120), { noContact: true }),
+          prompt: maskText(cleanStr(c.prompt, 120), { noContact: true }),
           photo: safePhoto(c.photo)
         };
       }
@@ -1647,7 +1778,17 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           schedulePresence,
           publishPresence,
           getConfig: () => ({ ...config }),
-          getStatus: () => ({ status, detail: statusDetail, dbWarning })
+          getStatus: () => ({ status, detail: statusDetail, dbWarning }),
+          submitReport(row) {
+            if (!sb) return Promise.resolve({ stored: "local" });
+            return sb
+              .from("cue_reports")
+              .insert(row)
+              .then(({ error }) => {
+                if (error) throw error;
+                return { stored: "server" };
+              });
+          }
         };
       })();
 
@@ -1673,6 +1814,21 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
         const p = row.payload && typeof row.payload === "object" ? row.payload : {};
         const type = row.signal_type;
 
+        if (type === "block") {
+          if (!state.blockedBy.includes(from)) state.blockedBy.push(from);
+          purgeGuest(from, null);
+          saveState(false);
+          renderAll();
+          return;
+        }
+        if (type === "unblock") {
+          state.blockedBy = state.blockedBy.filter((g) => g !== from);
+          saveState(false);
+          renderAll();
+          return;
+        }
+        if (isBlocked(from, null)) return; // blocked either way: drop everything from them silently
+
         if (type === "cue") {
           if (state.incomingCues.some((c) => c.fromGuestId === from)) return;
           const card = normalizeCard(p.card);
@@ -1683,7 +1839,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
             fromGuestId: from,
             venueId: cleanStr(row.venue_id, 40) || state.venueId,
             distance: "Live in room",
-            note: cleanStr(p.note, 160) || "Sent you a Cue from across the room.",
+            note: maskText(cleanStr(p.note, 160), { noContact: true }) || "Sent you a Cue from across the room.",
             icebreaker: card.prompt,
             avatar: cardAvatar(card)
           });
@@ -1721,7 +1877,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           const gl = state.greenlight;
           if (!gl || !gl.live || gl.id !== p.greenlightId || gl.peerGuestId !== from) return;
           if (p.action === "msg") {
-            const text = cleanStr(p.text, 120).trim();
+            const text = maskText(cleanStr(p.text, 120)).trim();
             if (!text) return;
             gl.messages = gl.messages || [];
             gl.messages.push({ sender: "them", text, time: "Just now" });
@@ -1764,7 +1920,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
         if (det) det.textContent = [detail, dbWarning].filter(Boolean).join(" ");
         if (gid) gid.textContent = GUEST_ID;
         if (roster) {
-          const list = Live.guests();
+          const list = Live.guests().filter((g) => !isBlocked(g.guestId, g.id));
           roster.innerHTML = list.length
             ? list
                 .map((g) => {
@@ -1961,11 +2117,14 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
                 <span class="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs border border-white/10 text-[11px] font-medium text-amber-50">
                   In Room · ${escapeHtml(current.distance)}
                 </span>
+                <span class="flex items-center gap-1.5">
                 ${
                   current.live
                     ? `<span class="px-2.5 py-1 rounded-full bg-emerald-500/25 backdrop-blur-xs border border-emerald-400/40 text-[11px] font-semibold text-emerald-200">● Live guest</span>`
                     : `<span class="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-xs border border-white/10 text-[11px] text-amber-200/80">${escapeHtml(current.activeAgo)}</span>`
                 }
+                  <button type="button" data-safety-kind="discover" data-safety-id="${escapeHtml(current.id)}" aria-label="Report or block ${escapeHtml(current.name)}" title="Report or block" class="w-7 h-7 rounded-full bg-black/55 backdrop-blur-xs border border-white/10 text-amber-50 text-sm leading-none flex items-center justify-center hover:bg-black/75">⋯</button>
+                </span>
               </div>
 
               <!-- Identity anchored cleanly at bottom of photo -->
@@ -2091,6 +2250,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
                     Greenlight
                   </button>
                 </div>
+                <button type="button" data-safety-kind="cue" data-safety-id="${escapeHtml(cue.id)}" class="w-full text-center text-[11px] text-amber-200/50 hover:text-rose-200 pt-0.5">⚑ Report or block</button>
               </div>
             `;
           });
@@ -2219,6 +2379,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
                 Close Pass
               </button>
             </div>
+            <button type="button" data-safety-kind="greenlight" data-safety-id="${escapeHtml(p.id)}" class="w-full text-center text-[11px] text-amber-200/50 hover:text-rose-200">⚑ Feel unsafe? Report or block ${escapeHtml(p.name)}</button>
           </div>
         `;
       }
@@ -2318,6 +2479,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
                 <input id="my-prompt-input" type="text" maxlength="120" value="${escapeHtml(m.prompt)}" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
               </div>
 
+              <p id="my-card-hint" class="hidden text-[11px] font-medium text-rose-300 -mt-1"></p>
               <button type="button" id="save-my-card-btn" class="w-full py-2.5 rounded-2xl bg-[#E6B88A] hover:bg-[#EFC69C] text-[#0D0A09] text-xs font-bold transition">
                 Save Live Card
               </button>
@@ -2332,6 +2494,31 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
                 <span class="text-[11px] font-semibold text-[#E6B88A]">Configure ›</span>
               </div>
             </button>
+
+            <div class="p-3.5 rounded-3xl bg-[#1A130F] border border-amber-200/12 space-y-2.5">
+              <p class="text-xs font-semibold text-amber-100">Safety &amp; Support</p>
+              <ul class="text-[11px] text-amber-200/65 space-y-1 leading-relaxed list-disc pl-4">
+                <li>Be respectful. No harassment, hate, explicit content or pressure.</li>
+                <li>Meet in the open room. Share contact details only in person, if you want to.</li>
+                <li>Anything off? Tap ⋯ or ⚑ on a card to report or block. Blocked guests disappear for both of you.</li>
+              </ul>
+              ${
+                state.blockedGuests.length
+                  ? `<div class="space-y-1.5 pt-1">
+                      <p class="text-[10px] uppercase tracking-wider font-semibold text-amber-200/55">Blocked (${state.blockedGuests.length})</p>
+                      ${state.blockedGuests
+                        .map(
+                          (b) => `<div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#211813] border border-amber-200/10">
+                            <span class="text-xs text-amber-100 truncate">${escapeHtml(b.name)}</span>
+                            <button type="button" data-unblock="${escapeHtml(b.key)}" class="shrink-0 text-[11px] font-semibold text-[#E6B88A]">Unblock</button>
+                          </div>`
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+              <a href="${SUPPORT_URL}" target="_blank" rel="noopener" class="block w-full text-center py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-[11px] font-semibold text-[#E6B88A]">Contact Cue support</a>
+            </div>
           </div>
         `;
       }
@@ -2562,6 +2749,159 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
         }
       }
 
+      // ───────── Report & Block ─────────
+      const SUPPORT_URL = "https://github.com/mirwan-max/Cue./issues"; // swap for a support email/page before launch
+      const REPORT_REASONS = [
+        "Fake profile or scam",
+        "Harassment or unwanted contact",
+        "Inappropriate photo",
+        "Offensive or hateful text",
+        "Looks under 18",
+        "Made me feel unsafe",
+        "Something else"
+      ];
+      let safetyTarget = null; // { key, guestId, profileId, name, avatar, snapshot }
+      let safetyReason = "";
+
+      function findSafetyTarget(kind, id) {
+        let person = null;
+        let guestId = null;
+        if (kind === "discover") {
+          person = [...(Live ? Live.guests() : []), ...INITIAL_PROFILES].find((x) => x.id === id) || null;
+          guestId = person && person.guestId;
+        } else if (kind === "cue") {
+          person = state.incomingCues.find((c) => c.id === id) || null;
+          guestId = person && person.fromGuestId;
+        } else if (kind === "greenlight" && state.greenlight) {
+          person = state.greenlight.profile;
+          guestId = state.greenlight.peerGuestId;
+        }
+        if (!person) return null;
+        const profileId = guestId ? "live-" + guestId : person.id;
+        return {
+          key: guestId || profileId,
+          guestId: guestId || null,
+          profileId,
+          name: person.name || "Guest",
+          avatar: person.avatar || "",
+          snapshot: {
+            name: person.name,
+            age: person.age,
+            gender: person.gender,
+            intent: person.intent,
+            spotCue: person.spotCue,
+            prompt: person.prompt,
+            note: person.note || "",
+            photo: safePhoto(person.photo),
+            live: Boolean(guestId),
+            context: kind
+          }
+        };
+      }
+
+      function openSafetySheet(kind, id) {
+        const t = findSafetyTarget(kind, id);
+        if (!t) return;
+        safetyTarget = t;
+        safetyReason = "";
+        const img = document.getElementById("safety-avatar");
+        const title = document.getElementById("safety-title");
+        const details = document.getElementById("safety-details");
+        const also = document.getElementById("safety-also-block");
+        if (img) img.src = t.avatar;
+        if (title) title.textContent = `Report or block ${t.name}`;
+        if (details) details.value = "";
+        if (also) also.checked = true;
+        renderSafetyReasons();
+        openSheet("safety-sheet");
+      }
+
+      function renderSafetyReasons() {
+        const wrap = document.getElementById("safety-reasons");
+        const btn = document.getElementById("safety-report-btn");
+        if (wrap) {
+          wrap.innerHTML = REPORT_REASONS.map(
+            (r) => `<button type="button" data-safety-reason="${escapeHtml(r)}" class="px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition ${
+              safetyReason === r ? "bg-rose-400 text-[#1A0A0D] border-rose-400" : "bg-[#231914] text-amber-100 border-amber-200/12"
+            }">${escapeHtml(r)}</button>`
+          ).join("");
+        }
+        if (btn) btn.disabled = !safetyReason;
+      }
+
+      // Remove every trace of a person from this guest's view
+      function purgeGuest(guestId, profileId) {
+        const match = (gid, pid) => (guestId && gid === guestId) || (profileId && pid === profileId);
+        state.incomingCues = state.incomingCues.filter((c) => !match(c.fromGuestId, c.id));
+        state.sentCues = state.sentCues.filter((c) => !match(c.guestId, c.id));
+        const gl = state.greenlight;
+        if (gl && match(gl.peerGuestId, gl.profile && gl.profile.id)) {
+          state.greenlight = null;
+          const ov = document.getElementById("greenlight-overlay");
+          if (ov) ov.classList.add("hidden");
+        }
+      }
+
+      function blockTarget(t) {
+        if (!t) return;
+        if (!state.blockedGuests.some((b) => b.key === t.key)) {
+          state.blockedGuests.push({ key: t.key, guestId: t.guestId, profileId: t.profileId, name: t.name, at: Date.now() });
+        }
+        const gl = state.greenlight;
+        if (gl && gl.live && t.guestId && gl.peerGuestId === t.guestId) {
+          Live.sendSignal(t.guestId, "ping", { greenlightId: gl.id, action: "close" });
+        }
+        if (t.guestId) Live.sendSignal(t.guestId, "block", {});
+        purgeGuest(t.guestId, t.profileId);
+        saveState(false);
+        renderAll();
+      }
+
+      function unblock(key) {
+        const b = state.blockedGuests.find((x) => x.key === key);
+        state.blockedGuests = state.blockedGuests.filter((x) => x.key !== key);
+        if (b && b.guestId) Live.sendSignal(b.guestId, "unblock", {});
+        saveState(false);
+        renderAll();
+        if (b) showToast(`${b.name} unblocked`);
+      }
+
+      function submitReport() {
+        const t = safetyTarget;
+        if (!t || !safetyReason) return;
+        const detailsEl = document.getElementById("safety-details");
+        const alsoBlock = document.getElementById("safety-also-block");
+        const row = {
+          id: "rep-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+          room_code: Live.getConfig().room,
+          venue_id: state.venueId,
+          reporter_guest_id: GUEST_ID,
+          reported_guest_id: t.guestId,
+          reported_profile_id: t.profileId,
+          reason: safetyReason,
+          details: cleanStr(detailsEl ? detailsEl.value : "", 400).trim(),
+          snapshot: t.snapshot,
+          created_at: new Date().toISOString()
+        };
+        const block = alsoBlock ? alsoBlock.checked : false;
+        closeSheet("safety-sheet");
+        if (block) blockTarget(t);
+        Live.submitReport(row)
+          .then((res) => {
+            if (res.stored === "local") {
+              state.localReports.push(row);
+              saveState(false);
+            }
+            showToast(block ? `Reported and blocked ${t.name}. Thank you.` : `Report sent. Thank you for keeping Cue safe.`);
+          })
+          .catch(() => {
+            state.localReports.push(row);
+            saveState(false);
+            showToast("Saved your report. We'll send it when the connection is back.");
+          });
+        safetyTarget = null;
+      }
+
       // ───────── Tinder-style swipe: right = Cue (green), left = Pass (red) ─────────
       const Swipe = (() => {
         const THRESHOLD = 100; // px past which a release commits
@@ -2724,6 +3064,38 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           saveState(false);
           renderHeaderAndBadges();
           renderMainStage();
+          return;
+        }
+
+        // Report / Block
+        if (target.dataset.safetyKind) {
+          openSafetySheet(target.dataset.safetyKind, target.dataset.safetyId);
+          return;
+        }
+        if (target.dataset.safetyReason) {
+          safetyReason = target.dataset.safetyReason;
+          renderSafetyReasons();
+          return;
+        }
+        if (target.id === "close-safety-sheet") {
+          closeSheet("safety-sheet");
+          safetyTarget = null;
+          return;
+        }
+        if (target.id === "safety-block-only-btn") {
+          const t = safetyTarget;
+          closeSheet("safety-sheet");
+          blockTarget(t);
+          safetyTarget = null;
+          if (t) showToast(`${t.name} is blocked`);
+          return;
+        }
+        if (target.id === "safety-report-btn") {
+          submitReport();
+          return;
+        }
+        if (target.dataset.unblock) {
+          unblock(target.dataset.unblock);
           return;
         }
 
@@ -3066,6 +3438,11 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           const ageEl = document.getElementById("my-age-input");
           const spotEl = document.getElementById("my-spot-input");
           const promptEl = document.getElementById("my-prompt-input");
+          const bad = [nameEl, spotEl, promptEl].map((x) => (x ? moderateText(x.value, { noContact: true }) : "")).find(Boolean);
+          if (bad) {
+            showToast(bad);
+            return;
+          }
           if (nameEl && nameEl.value.trim()) state.myCard.name = nameEl.value.trim();
           if (ageEl) {
             const parsedAge = parseInt(ageEl.value, 10);
@@ -3100,6 +3477,14 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
 
         if (el.id === "my-name-input" || el.id === "my-age-input" || el.id === "my-spot-input" || el.id === "my-prompt-input") {
           const v = el.value.trim();
+          const problem = el.id === "my-age-input" ? "" : moderateText(v, { noContact: true });
+          el.classList.toggle("!border-rose-400", Boolean(problem));
+          const hint = document.getElementById("my-card-hint");
+          if (hint) {
+            hint.textContent = problem;
+            hint.classList.toggle("hidden", !problem);
+          }
+          if (problem) return; // keep the last clean value on the card
           if (el.id === "my-name-input" && v) state.myCard.name = v.slice(0, 24);
           if (el.id === "my-age-input") {
             const a = parseInt(v, 10);
@@ -3164,6 +3549,10 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           const input = document.getElementById("ping-input");
           const text = (input && input.value ? input.value : input?.placeholder || "").trim();
           if (!text) return;
+          if (hasProfanity(text)) {
+            showToast("Keep it friendly — that wording isn't allowed on Cue.");
+            return;
+          }
 
           state.greenlight.messages = state.greenlight.messages || [];
           state.greenlight.messages.push({ sender: "me", text: text.slice(0, 120), time: "Now" });
