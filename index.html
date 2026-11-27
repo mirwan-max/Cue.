@@ -95,6 +95,17 @@
       animation: floatIn 0.24s ease-out both;
     }
 
+    .swipe-card {
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+      will-change: transform;
+    }
+    .swipe-card.dragging {
+      cursor: grabbing;
+    }
+
     /* Custom dual-range slider styling */
     input[type="range"].cue-slider {
       -webkit-appearance: none;
@@ -911,6 +922,7 @@
             p.venueId === state.venueId &&
             !state.swipedIds.includes(p.id) &&
             !state.sentCues.some((c) => c.id === p.id) &&
+            !(state.greenlight && state.greenlight.profile && state.greenlight.profile.id === p.id) &&
             matchesFilters(p)
         );
       }
@@ -1203,6 +1215,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
         let presenceTimer = null;
         let rosterTimer = null;
         let connectSeq = 0;
+        let lastDeckSig = "";
 
         function loadConfig() {
           const base = { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_KEY, room: "kohi-demo-1", enabled: true };
@@ -1273,7 +1286,16 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
             renderHeaderAndBadges();
             renderVenueSheet();
             renderLiveStatus();
-            if (state.tab === "discover") renderMainStage();
+            if (state.tab === "discover") {
+              const sig = getDiscoverCandidates()
+                .slice(0, 2)
+                .map((c) => c.id + ":" + c.name + ":" + c.age + ":" + (c.avatar || "").length)
+                .join("|");
+              if (sig !== lastDeckSig) {
+                lastDeckSig = sig;
+                renderMainStage();
+              }
+            }
           }, 150);
         }
 
@@ -1754,6 +1776,7 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
       function renderDiscover(container) {
         const candidates = getDiscoverCandidates();
         const current = candidates[0] || null;
+        const next = candidates[1] || null;
         const venue = getVenueById(state.venueId);
 
         let html = `
@@ -1819,11 +1842,23 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
         }
 
         html += `
-          <!-- Swipeable Profile Card -->
-          <article class="rounded-3xl bg-[#1C1410] border border-amber-200/15 overflow-hidden shadow-xl animate-float-in">
+          <!-- Swipe Deck -->
+          <div class="relative">
+          ${
+            next
+              ? `<div aria-hidden="true" class="absolute inset-0 rounded-3xl bg-[#1C1410] border border-amber-200/10 overflow-hidden pointer-events-none" style="transform: scale(0.94) translateY(14px); opacity: 0.55;">
+                  <img src="${next.avatar}" alt="" class="w-full h-64 object-cover object-top" draggable="false" />
+                </div>`
+              : ""
+          }
+          <article id="swipe-card" data-pid="${escapeHtml(current.id)}" class="swipe-card relative z-10 rounded-3xl bg-[#1C1410] border border-amber-200/15 overflow-hidden shadow-xl animate-float-in">
             <div class="relative h-64 w-full bg-[#241914] overflow-hidden">
-              <img src="${current.avatar}" alt="${escapeHtml(current.name)}" class="w-full h-full object-cover object-top" />
+              <img src="${current.avatar}" alt="${escapeHtml(current.name)}" class="w-full h-full object-cover object-top pointer-events-none" draggable="false" />
               <div class="absolute inset-0 bg-gradient-to-t from-[#1C1410] via-[#1C1410]/30 to-transparent"></div>
+
+              <!-- Swipe stamps -->
+              <div id="stamp-cue" class="swipe-stamp absolute top-14 left-4 z-10 px-3 py-1 rounded-xl border-[3px] border-emerald-400 text-emerald-300 font-display text-2xl font-bold tracking-wider uppercase" style="transform: rotate(-14deg); opacity: 0;">Cue</div>
+              <div id="stamp-pass" class="swipe-stamp absolute top-14 right-4 z-10 px-3 py-1 rounded-xl border-[3px] border-rose-400 text-rose-300 font-display text-2xl font-bold tracking-wider uppercase" style="transform: rotate(14deg); opacity: 0;">Pass</div>
 
               <!-- Top metadata pills -->
               <div class="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
@@ -1866,20 +1901,23 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
                 <p class="text-xs text-amber-100/90 leading-relaxed">“${escapeHtml(current.prompt)}”</p>
               </div>
 
-              <!-- Action Row -->
-              <div class="grid grid-cols-3 gap-2 pt-1">
-                <button type="button" id="undo-swipe-btn" ${state.swipedIds.length === 0 ? "disabled" : ""} class="py-2.5 px-2 rounded-2xl bg-[#241A14] hover:bg-[#2E211A] disabled:opacity-35 border border-amber-200/10 text-xs font-semibold text-amber-200 transition">
-                  ↺ Undo
-                </button>
-                <button type="button" id="pass-card-btn" data-pid="${escapeHtml(current.id)}" class="py-2.5 px-2 rounded-2xl bg-[#241A14] hover:bg-rose-950/50 border border-amber-200/10 hover:border-rose-400/30 text-xs font-semibold text-amber-100 transition">
-                  Pass
-                </button>
-                <button type="button" id="send-cue-btn" data-pid="${escapeHtml(current.id)}" class="py-2.5 px-2 rounded-2xl bg-[#E6B88A] hover:bg-[#EFC69C] text-[#0D0A09] text-xs font-bold shadow transition">
-                  Send Cue
-                </button>
-              </div>
+              <p class="text-center text-[10px] text-amber-200/40 pt-0.5">Swipe right to Cue · left to Pass</p>
             </div>
           </article>
+          </div>
+
+          <!-- Action Row -->
+          <div class="flex items-center justify-center gap-5 pt-1 pb-1">
+            <button type="button" id="pass-card-btn" data-pid="${escapeHtml(current.id)}" aria-label="Pass" title="Pass (←)" class="w-14 h-14 rounded-full bg-[#1D1510] border-2 border-rose-400/60 text-rose-300 text-2xl font-bold flex items-center justify-center shadow-[0_0_18px_rgba(251,113,133,0.25)] hover:shadow-[0_0_26px_rgba(251,113,133,0.55)] hover:bg-rose-950/40 active:scale-90 transition">
+              ✕
+            </button>
+            <button type="button" id="undo-swipe-btn" ${state.swipedIds.length === 0 ? "disabled" : ""} aria-label="Undo" title="Undo last pass" class="w-10 h-10 rounded-full bg-[#1D1510] border border-amber-200/20 text-amber-200 text-base flex items-center justify-center disabled:opacity-30 hover:bg-[#2A1F18] active:scale-90 transition">
+              ↺
+            </button>
+            <button type="button" id="send-cue-btn" data-pid="${escapeHtml(current.id)}" aria-label="Send Cue" title="Send Cue (→)" class="w-14 h-14 rounded-full bg-[#1D1510] border-2 border-emerald-400/70 text-emerald-300 text-2xl font-bold flex items-center justify-center shadow-[0_0_18px_rgba(52,211,153,0.3)] hover:shadow-[0_0_26px_rgba(52,211,153,0.6)] hover:bg-emerald-950/40 active:scale-90 transition">
+              ✓
+            </button>
+          </div>
         `;
 
         container.innerHTML = html;
@@ -2205,6 +2243,11 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
       function renderMainStage() {
         const main = document.getElementById("main-stage");
         if (!main) return;
+        // Never yank the card out from under a finger mid-swipe
+        if (state.tab === "discover" && Swipe.isActive()) {
+          Swipe.deferRender();
+          return;
+        }
         // Live updates can re-render at any time: keep whatever the person is typing
         const active = document.activeElement;
         const keep =
@@ -2382,6 +2425,197 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
         if (idx >= 0) arr.splice(idx, 1);
         else arr.push(item);
       }
+
+      function passPerson(pid) {
+        const candidates = getDiscoverCandidates();
+        const person = candidates.find((c) => c.id === pid) || candidates[0];
+        if (!person) return;
+        state.swipedIds.push(person.id);
+        SoundEngine.playTap("pass");
+        saveState(false);
+        renderMainStage();
+      }
+
+      function cuePerson(pid) {
+        const candidates = getDiscoverCandidates();
+        const person = candidates.find((c) => c.id === pid) || candidates[0];
+        if (!person) return;
+        if (person.live) {
+          // They already cued you? Sending one back is mutual → instant Greenlight
+          const theirCue = state.incomingCues.find((c) => c.live && c.fromGuestId === person.guestId);
+          if (theirCue) {
+            approveLiveCue(theirCue);
+            return;
+          }
+          Live.sendSignal(person.guestId, "cue", { card: myCardPayload(), note: state.myCard.prompt });
+          state.sentCues.unshift({ ...person, sentAt: Date.now() });
+          SoundEngine.playTap("cue");
+          saveState(false);
+          renderHeaderAndBadges();
+          renderMainStage();
+          showToast(`Live Cue sent to ${person.name}`);
+        } else if (person.preMatched) {
+          activateGreenlight(person);
+        } else {
+          state.sentCues.unshift({ ...person, sentAt: Date.now() });
+          SoundEngine.playTap("cue");
+          saveState(true);
+          renderHeaderAndBadges();
+          renderMainStage();
+          showToast(`Discreet Cue sent to ${person.name}`);
+        }
+      }
+
+      // ───────── Tinder-style swipe: right = Cue (green), left = Pass (red) ─────────
+      const Swipe = (() => {
+        const THRESHOLD = 100; // px past which a release commits
+        const FLICK_VELOCITY = 0.55; // px/ms — a quick flick commits early
+        let drag = null; // { card, pid, startX, startY, dx, dy, lastX, lastT, vx, locked }
+        let busy = false;
+        let deferredRender = false;
+
+        function isActive() {
+          return Boolean(drag) || busy;
+        }
+
+        function paint(card, dx, dy) {
+          const rot = Math.max(-18, Math.min(18, dx / 14));
+          card.style.transform = `translate(${dx}px, ${dy * 0.25}px) rotate(${rot}deg)`;
+          const p = Math.min(1, Math.abs(dx) / THRESHOLD);
+          const cue = card.querySelector("#stamp-cue");
+          const pass = card.querySelector("#stamp-pass");
+          if (cue) cue.style.opacity = dx > 0 ? String(p) : "0";
+          if (pass) pass.style.opacity = dx < 0 ? String(p) : "0";
+          if (dx > 0) {
+            card.style.boxShadow = `0 0 ${18 + 40 * p}px ${4 + 10 * p}px rgba(52, 211, 153, ${0.25 + 0.5 * p})`;
+            card.style.borderColor = `rgba(52, 211, 153, ${0.3 + 0.7 * p})`;
+          } else if (dx < 0) {
+            card.style.boxShadow = `0 0 ${18 + 40 * p}px ${4 + 10 * p}px rgba(251, 113, 133, ${0.25 + 0.5 * p})`;
+            card.style.borderColor = `rgba(251, 113, 133, ${0.3 + 0.7 * p})`;
+          } else {
+            card.style.boxShadow = "";
+            card.style.borderColor = "";
+          }
+        }
+
+        function finish() {
+          busy = false;
+          if (deferredRender) {
+            deferredRender = false;
+            renderMainStage();
+          }
+        }
+
+        function commit(card, dir) {
+          busy = true;
+          const pid = card.dataset.pid;
+          const width = (card.parentElement && card.parentElement.offsetWidth) || 400;
+          const endX = (dir === "right" ? 1 : -1) * (width * 1.4);
+          const currentY = drag ? drag.dy * 0.25 : 0;
+          paint(card, dir === "right" ? THRESHOLD : -THRESHOLD, 0);
+          card.style.transition = "transform 0.32s cubic-bezier(0.2, 0.7, 0.3, 1), opacity 0.32s ease";
+          card.style.transform = `translate(${endX}px, ${currentY - 30}px) rotate(${dir === "right" ? 24 : -24}deg)`;
+          card.style.opacity = "0";
+          if (navigator.vibrate) {
+            try {
+              navigator.vibrate(12);
+            } catch (_e) {}
+          }
+          setTimeout(() => {
+            deferredRender = false;
+            busy = false;
+            if (dir === "right") cuePerson(pid);
+            else passPerson(pid);
+          }, 300);
+        }
+
+        function snapBack(card) {
+          busy = true;
+          card.style.transition = "transform 0.28s cubic-bezier(0.2, 1.4, 0.4, 1), box-shadow 0.28s, border-color 0.28s";
+          paint(card, 0, 0);
+          card.style.transform = "";
+          card.querySelectorAll(".swipe-stamp").forEach((el) => (el.style.opacity = "0"));
+          setTimeout(() => {
+            card.style.transition = "";
+            finish();
+          }, 290);
+        }
+
+        function flyOut(dir) {
+          const card = document.getElementById("swipe-card");
+          if (!card || busy) return;
+          commit(card, dir);
+        }
+
+        document.addEventListener("pointerdown", (e) => {
+          if (busy || (e.pointerType === "mouse" && e.button !== 0)) return;
+          const card = e.target.closest && e.target.closest("#swipe-card");
+          if (!card || e.target.closest("button, a, input, label")) return;
+          drag = { card, pid: card.dataset.pid, startX: e.clientX, startY: e.clientY, dx: 0, dy: 0, lastX: e.clientX, lastT: performance.now(), vx: 0, locked: null };
+          card.style.transition = "";
+        });
+
+        document.addEventListener("pointermove", (e) => {
+          if (!drag) return;
+          const dx = e.clientX - drag.startX;
+          const dy = e.clientY - drag.startY;
+          // Decide once whether this gesture is a horizontal swipe or a vertical scroll
+          if (drag.locked === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+            drag.locked = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+            if (drag.locked === "x") {
+              drag.card.classList.add("dragging");
+              try {
+                drag.card.setPointerCapture(e.pointerId);
+              } catch (_e) {}
+            }
+          }
+          if (drag.locked !== "x") return;
+          e.preventDefault();
+          const now = performance.now();
+          const dt = Math.max(1, now - drag.lastT);
+          drag.vx = (e.clientX - drag.lastX) / dt;
+          drag.lastX = e.clientX;
+          drag.lastT = now;
+          drag.dx = dx;
+          drag.dy = dy;
+          paint(drag.card, dx, dy);
+        }, { passive: false });
+
+        function release() {
+          if (!drag) return;
+          const d = drag;
+          d.card.classList.remove("dragging");
+          if (d.locked === "x") {
+            const flick = Math.abs(d.vx) > FLICK_VELOCITY && Math.abs(d.dx) > 30 && Math.sign(d.vx) === Math.sign(d.dx);
+            if (Math.abs(d.dx) > THRESHOLD || flick) {
+              commit(d.card, d.dx > 0 ? "right" : "left");
+            } else {
+              snapBack(d.card);
+            }
+          }
+          drag = null;
+          if (!busy && deferredRender) finish();
+        }
+        document.addEventListener("pointerup", release);
+        document.addEventListener("pointercancel", release);
+
+        // Desktop: arrow keys swipe the top card
+        document.addEventListener("keydown", (e) => {
+          if (state.tab !== "discover") return;
+          const tag = (document.activeElement && document.activeElement.tagName) || "";
+          if (tag === "INPUT" || tag === "TEXTAREA") return;
+          if (e.key === "ArrowRight") flyOut("right");
+          else if (e.key === "ArrowLeft") flyOut("left");
+        });
+
+        return {
+          flyOut,
+          isActive,
+          deferRender() {
+            deferredRender = true;
+          }
+        };
+      })();
 
       // Event delegation for dynamic & static controls
       document.addEventListener("click", (event) => {
@@ -2581,47 +2815,13 @@ grant select, insert, update, delete on public.cue_room_presence, public.cue_sig
           return;
         }
         if (target.id === "pass-card-btn") {
-          const candidates = getDiscoverCandidates();
-          const person = candidates.find((c) => c.id === target.dataset.pid) || candidates[0];
-          if (person) {
-            state.swipedIds.push(person.id);
-            SoundEngine.playTap("pass");
-            saveState(false);
-            renderMainStage();
-          }
+          Swipe.flyOut("left");
           return;
         }
         if (target.id === "send-cue-btn") {
-          const candidates = getDiscoverCandidates();
-          const person = candidates.find((c) => c.id === target.dataset.pid) || candidates[0];
-          if (!person) return;
-          if (person.live) {
-            // They already cued you? Sending one back is mutual → instant Greenlight
-            const theirCue = state.incomingCues.find((c) => c.live && c.fromGuestId === person.guestId);
-            if (theirCue) {
-              approveLiveCue(theirCue);
-              return;
-            }
-            Live.sendSignal(person.guestId, "cue", { card: myCardPayload(), note: state.myCard.prompt });
-            state.sentCues.unshift({ ...person, sentAt: Date.now() });
-            SoundEngine.playTap("cue");
-            saveState(false);
-            renderHeaderAndBadges();
-            renderMainStage();
-            showToast(`Live Cue sent to ${person.name}`);
-          } else if (person.preMatched) {
-            activateGreenlight(person);
-          } else {
-            state.sentCues.unshift({ ...person, sentAt: Date.now() });
-            SoundEngine.playTap("cue");
-            saveState(true);
-            renderHeaderAndBadges();
-            renderMainStage();
-            showToast(`Discreet Cue sent to ${person.name}`);
-          }
+          Swipe.flyOut("right");
           return;
         }
-
         // Greenlight overlay buttons
         if (target.id === "replay-greenlight-sound") {
           SoundEngine.playGreenlight(state.sound.preset);
