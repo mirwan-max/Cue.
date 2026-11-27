@@ -436,6 +436,45 @@
       </div>
     </div>
 
+    <!-- Welcome / 18+ Gate -->
+    <div id="auth-gate" class="hidden absolute inset-0 z-[60] bg-[#100B09] flex flex-col overflow-y-auto">
+      <div id="auth-welcome" class="flex-1 flex flex-col justify-center px-6 py-8 space-y-5">
+        <div class="flex flex-col items-center text-center space-y-3">
+          <div class="relative w-20 h-20 flex items-center justify-center">
+            <span class="absolute inset-0 rounded-full border-[3px] border-[#E6B88A]"></span>
+            <span class="w-7 h-7 rounded-full bg-emerald-400 shadow-[0_0_24px_rgba(52,211,153,0.6)]"></span>
+          </div>
+          <h1 class="font-display text-3xl text-amber-50">Welcome to Cue</h1>
+          <p class="text-xs text-amber-200/70 leading-relaxed max-w-[18rem]">See who's open to a hello in the café you're in, and say hi in person once you both agree.</p>
+        </div>
+        <div class="p-4 rounded-3xl bg-[#1A130F] border border-amber-200/12 space-y-3">
+          <div>
+            <label for="auth-birthdate" class="block text-xs font-medium text-amber-100 mb-1">Your birthday</label>
+            <input id="auth-birthdate" type="date" class="w-full px-3 py-2.5 rounded-xl bg-[#241A14] border border-amber-200/15 text-sm text-amber-50 [color-scheme:dark]" />
+            <p class="text-[11px] text-amber-200/50 mt-1">Cue is for adults 18+. Your age on your card comes from this, and it can't be changed later.</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-[#211813] border border-amber-200/10 text-[11px] text-amber-200/70 space-y-1 leading-relaxed">
+            <p class="font-semibold text-amber-100">Community rules</p>
+            <p>• Be respectful: no harassment, hate, explicit content or pressure.</p>
+            <p>• A pass is a pass. Don't approach people who haven't greenlit you.</p>
+            <p>• Meet in the open room, and report anything that feels off.</p>
+          </div>
+          <label class="flex items-start gap-2.5 cursor-pointer">
+            <input id="auth-agree" type="checkbox" class="mt-0.5 w-4 h-4 accent-[#E6B88A] rounded shrink-0" />
+            <span class="text-[11px] text-amber-100/90 leading-relaxed">I'm 18 or older and I agree to follow the community rules.</span>
+          </label>
+          <p id="auth-error" class="hidden text-[11px] font-medium text-rose-300"></p>
+          <button type="button" id="auth-enter-btn" disabled class="w-full py-3 rounded-2xl bg-[#E6B88A] hover:bg-[#EFC69C] text-[#0D0A09] text-sm font-bold disabled:opacity-40 transition">Enter Cue</button>
+        </div>
+        <p class="text-center text-[10px] text-amber-200/40">No email or password needed. Your account stays on this phone until you delete it.</p>
+      </div>
+      <div id="auth-banned" class="hidden flex-1 flex flex-col items-center justify-center px-8 text-center space-y-3">
+        <p class="font-display text-2xl text-amber-50">Account suspended</p>
+        <p class="text-xs text-amber-200/65 leading-relaxed">This account broke Cue's community rules and can't join rooms. If you think this is a mistake, contact support.</p>
+        <a href="https://github.com/mirwan-max/Cue./issues" target="_blank" rel="noopener" class="px-4 py-2.5 rounded-2xl bg-[#241A14] border border-amber-200/12 text-xs font-semibold text-[#E6B88A]">Contact support</a>
+      </div>
+    </div>
+
     <!-- Report / Block Sheet -->
     <div id="safety-sheet" class="hidden absolute inset-0 z-[45] bg-black/75 backdrop-blur-xs flex items-end">
       <div class="w-full rounded-t-3xl bg-[#1A130F] border-t border-rose-300/20 p-4 space-y-3 max-h-[90%] overflow-y-auto animate-float-in">
@@ -548,7 +587,7 @@
         }
         return id;
       }
-      const GUEST_ID = getGuestId();
+      let GUEST_ID = getGuestId(); // becomes the signed-in account id when connected to Supabase
 
       // Web Audio API café-friendly sound synthesizer (zero external audio files)
       const SoundEngine = (() => {
@@ -953,7 +992,8 @@
         handledSignalIds: [],
         blockedGuests: [], // [{ key, guestId, profileId, name, at }]
         blockedBy: [], // guest ids that blocked this guest (they're hidden too)
-        localReports: [] // reports saved while not connected to Supabase
+        localReports: [], // reports saved while not connected to Supabase
+        myBirthdate: null // "YYYY-MM-DD" once the 18+ check is done
       };
 
       function cloneDefault() {
@@ -1252,7 +1292,145 @@ alter table public.cue_reports enable row level security;
 drop policy if exists "cue_reports_insert_only" on public.cue_reports;
 create policy "cue_reports_insert_only" on public.cue_reports
   for insert to anon, authenticated with check (true);
-grant insert on public.cue_reports to anon, authenticated;`;
+grant insert on public.cue_reports to anon, authenticated;
+
+-- ═══ Cue v2: accounts, 18+, persistent blocks, bans, locked-down access ═══
+
+create table if not exists public.cue_profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  birthdate date not null,
+  banned boolean not null default false,
+  agreed_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  constraint cue_profiles_adult check (birthdate <= (current_date - interval '18 years')),
+  constraint cue_profiles_plausible check (birthdate >= date '1920-01-01')
+);
+
+create table if not exists public.cue_blocks (
+  blocker uuid not null references auth.users(id) on delete cascade,
+  blocked text not null,
+  blocked_name text not null default '',
+  created_at timestamptz not null default now(),
+  primary key (blocker, blocked)
+);
+
+alter table public.cue_profiles enable row level security;
+alter table public.cue_blocks enable row level security;
+
+-- Helpers (security definer so policies can look things up without recursion)
+create or replace function public.cue_my_room() returns text
+language sql stable security definer set search_path = public as $$
+  select room_code from public.cue_room_presence where id = auth.uid()::text
+$$;
+
+create or replace function public.cue_my_age() returns int
+language sql stable security definer set search_path = public as $$
+  select date_part('year', age(current_date, birthdate))::int from public.cue_profiles where id = auth.uid()
+$$;
+
+create or replace function public.cue_can_act() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.cue_profiles where id = auth.uid() and not banned)
+$$;
+
+create or replace function public.cue_blocked_between(other text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.cue_blocks
+    where (blocker = auth.uid() and blocked = other)
+       or (blocker::text = other and blocked = auth.uid()::text)
+  )
+$$;
+
+-- Nobody uses the public (anon) key for data any more
+revoke all on public.cue_room_presence, public.cue_signals, public.cue_greenlights, public.cue_reports,
+  public.cue_profiles, public.cue_blocks from anon;
+grant select, insert, update, delete on public.cue_room_presence to authenticated;
+grant select, insert on public.cue_signals to authenticated;
+grant select, insert, update on public.cue_greenlights to authenticated;
+grant insert on public.cue_reports to authenticated;
+grant select, insert on public.cue_profiles to authenticated;
+grant select, insert, update, delete on public.cue_blocks to authenticated;
+
+-- Remove the old wide-open prototype policies
+drop policy if exists "cue_presence_anon_all" on public.cue_room_presence;
+drop policy if exists "cue_signals_anon_all" on public.cue_signals;
+drop policy if exists "cue_greenlights_anon_all" on public.cue_greenlights;
+drop policy if exists "cue_reports_insert_only" on public.cue_reports;
+
+-- Profiles: your own row only. Age is checked by the table itself; bans are set by you in the dashboard.
+drop policy if exists "cue_profiles_own_select" on public.cue_profiles;
+create policy "cue_profiles_own_select" on public.cue_profiles for select to authenticated
+  using (id = auth.uid());
+drop policy if exists "cue_profiles_own_insert" on public.cue_profiles;
+create policy "cue_profiles_own_insert" on public.cue_profiles for insert to authenticated
+  with check (id = auth.uid() and banned = false);
+
+-- Presence: see your own row, plus guests in your current room who haven't blocked (or been blocked by) you
+drop policy if exists "cue_presence_select" on public.cue_room_presence;
+create policy "cue_presence_select" on public.cue_room_presence for select to authenticated
+  using (id = auth.uid()::text or (room_code = public.cue_my_room() and not public.cue_blocked_between(id)));
+drop policy if exists "cue_presence_insert" on public.cue_room_presence;
+create policy "cue_presence_insert" on public.cue_room_presence for insert to authenticated
+  with check (id = auth.uid()::text and public.cue_can_act() and (card->>'age')::int = public.cue_my_age());
+drop policy if exists "cue_presence_update" on public.cue_room_presence;
+create policy "cue_presence_update" on public.cue_room_presence for update to authenticated
+  using (id = auth.uid()::text)
+  with check (id = auth.uid()::text and public.cue_can_act() and (card->>'age')::int = public.cue_my_age());
+drop policy if exists "cue_presence_delete" on public.cue_room_presence;
+create policy "cue_presence_delete" on public.cue_room_presence for delete to authenticated
+  using (id = auth.uid()::text);
+
+-- Signals: only ones you sent or received; you can't message someone who blocked you
+drop policy if exists "cue_signals_select" on public.cue_signals;
+create policy "cue_signals_select" on public.cue_signals for select to authenticated
+  using (to_guest_id = auth.uid()::text or from_guest_id = auth.uid()::text);
+drop policy if exists "cue_signals_insert" on public.cue_signals;
+create policy "cue_signals_insert" on public.cue_signals for insert to authenticated
+  with check (
+    from_guest_id = auth.uid()::text
+    and public.cue_can_act()
+    and (signal_type in ('block', 'unblock') or not public.cue_blocked_between(to_guest_id))
+  );
+
+-- Greenlights: only the two people in it
+drop policy if exists "cue_greenlights_members" on public.cue_greenlights;
+create policy "cue_greenlights_members" on public.cue_greenlights for select to authenticated
+  using (auth.uid()::text in (guest_a_id, guest_b_id));
+drop policy if exists "cue_greenlights_insert" on public.cue_greenlights;
+create policy "cue_greenlights_insert" on public.cue_greenlights for insert to authenticated
+  with check (auth.uid()::text in (guest_a_id, guest_b_id) and public.cue_can_act());
+drop policy if exists "cue_greenlights_update" on public.cue_greenlights;
+create policy "cue_greenlights_update" on public.cue_greenlights for update to authenticated
+  using (auth.uid()::text in (guest_a_id, guest_b_id))
+  with check (auth.uid()::text in (guest_a_id, guest_b_id));
+
+-- Reports: file as yourself; nobody can read them through the app
+drop policy if exists "cue_reports_insert_own" on public.cue_reports;
+create policy "cue_reports_insert_own" on public.cue_reports for insert to authenticated
+  with check (reporter_guest_id = auth.uid()::text);
+
+-- Blocks: your own list only
+drop policy if exists "cue_blocks_own" on public.cue_blocks;
+create policy "cue_blocks_own" on public.cue_blocks for all to authenticated
+  using (blocker = auth.uid()) with check (blocker = auth.uid());
+
+-- Delete my account: removes the person's data and their login
+create or replace function public.delete_my_account() returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  delete from public.cue_room_presence where id = uid::text;
+  delete from public.cue_signals where from_guest_id = uid::text or to_guest_id = uid::text;
+  delete from public.cue_greenlights where guest_a_id = uid::text or guest_b_id = uid::text;
+  delete from public.cue_blocks where blocker = uid;
+  delete from public.cue_profiles where id = uid;
+  delete from auth.users where id = uid;
+end
+$$;
+revoke all on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;`;
 
       const LIVE_CONFIG_KEY = "cue_live_config_v1";
       // Your project (publishable keys are safe in browser code when RLS is on)
@@ -1443,6 +1621,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
         let rosterTimer = null;
         let connectSeq = 0;
         let lastDeckSig = "";
+        let authed = false;
 
         function loadConfig() {
           const base = { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_KEY, room: "kohi-demo-1", enabled: true };
@@ -1474,13 +1653,11 @@ grant insert on public.cue_reports to anon, authenticated;`;
         }
 
         function transmit(event, payload) {
+          if (sb) return; // on Supabase everything goes through the locked-down tables
           if (localChannel) {
             try {
               localChannel.postMessage({ event, payload, room: config.room });
             } catch (_e) {}
-          }
-          if (bcChannel && status === "live") {
-            bcChannel.send({ type: "broadcast", event, payload }).catch(() => {});
           }
         }
 
@@ -1491,6 +1668,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
         }
 
         function publishPresence(availableOverride) {
+          if (sb && !authed) return;
           const row = myPresenceRow(availableOverride);
           transmit("presence", row);
           if (sb) {
@@ -1563,6 +1741,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
             payload: payload || {},
             created_at: new Date().toISOString()
           };
+          if (sb && !authed) return;
           transmit("signal", row);
           if (sb) {
             sb.from("cue_signals")
@@ -1666,54 +1845,116 @@ grant insert on public.cue_reports to anon, authenticated;`;
         async function connectSupabase() {
           disconnectSupabase();
           const seq = connectSeq;
+          authed = false;
           setStatus("connecting", "Loading Supabase client…");
           try {
             const lib = await loadSupabaseLib();
             if (seq !== connectSeq) return;
-            const client = lib.createClient(config.url, config.key, {
-              auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+            sb = lib.createClient(config.url, config.key, {
+              auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: "cue-auth-v1" },
               realtime: { params: { eventsPerSecond: 10 } }
             });
-            sb = client;
-
-            // Fast path: broadcast works even before the SQL schema exists
-            bcChannel = client
-              .channel("cue-room-" + config.room, { config: { broadcast: { self: false } } })
-              .on("broadcast", { event: "presence" }, ({ payload }) => handlePresence(payload))
-              .on("broadcast", { event: "signal" }, ({ payload }) => handleSignal(payload))
-              .on("broadcast", { event: "hello" }, () => publishPresence())
-              .subscribe((s, err) => {
-                if (seq !== connectSeq) return;
-                if (s === "SUBSCRIBED") {
-                  setStatus("live", `Room “${config.room}” · broadcasting to everyone with this code`);
-                  publishPresence();
-                  transmit("hello", { from: GUEST_ID });
-                  fetchInitial(client, seq).catch((e) => noteDbError(e));
-                } else if (s === "CHANNEL_ERROR" || s === "TIMED_OUT") {
-                  setStatus("error", `Realtime ${s.toLowerCase().replace("_", " ")}${err && err.message ? ": " + err.message : ""}. Check the URL and key.`);
-                }
-              });
-
-            // Durable path: database changes (needs Step 2 SQL + realtime publication)
-            pgChannel = client
-              .channel("cue-db-" + config.room + "-" + GUEST_ID)
-              .on("postgres_changes", { event: "*", schema: "public", table: "cue_room_presence", filter: "room_code=eq." + config.room }, (p) => handlePresence(p.new))
-              .on("postgres_changes", { event: "INSERT", schema: "public", table: "cue_signals", filter: "to_guest_id=eq." + GUEST_ID }, (p) => handleSignal(p.new))
-              .subscribe((s) => {
-                if (seq !== connectSeq) return;
-                if (s === "CHANNEL_ERROR") {
-                  dbWarning = "Database realtime isn't enabled yet — run the SQL schema (Step 2). Broadcast is still live.";
-                  renderLiveStatus();
-                } else if (s === "SUBSCRIBED" && dbWarning.startsWith("Database realtime")) {
-                  dbWarning = "";
-                  renderLiveStatus();
-                }
-              });
+            const { data } = await sb.auth.getSession();
+            if (seq !== connectSeq) return;
+            if (!data || !data.session) {
+              setStatus("signin", "Confirm your age to join the room.");
+              AuthGate.show("welcome");
+              return;
+            }
+            await afterSignIn(data.session, seq);
           } catch (e) {
             if (seq !== connectSeq) return;
-            sb = null;
             setStatus("error", (e && e.message) || "Could not connect to Supabase");
           }
+        }
+
+        async function afterSignIn(session, seq) {
+          const uid = session.user.id;
+          const prof = await sb.from("cue_profiles").select("birthdate, banned").eq("id", uid).maybeSingle();
+          if (seq !== connectSeq) return;
+          if (prof.error) {
+            setStatus("error", "Couldn't load your account: " + prof.error.message);
+            return;
+          }
+          if (!prof.data) {
+            setStatus("signin", "Confirm your age to join the room.");
+            AuthGate.show("welcome");
+            return;
+          }
+          if (prof.data.banned) {
+            setStatus("error", "This account has been suspended.");
+            AuthGate.show("banned");
+            return;
+          }
+          GUEST_ID = uid;
+          authed = true;
+          state.myBirthdate = prof.data.birthdate;
+          state.myCard.age = ageFromBirthdate(prof.data.birthdate);
+          saveState(false);
+          AuthGate.hide();
+
+          // Blocks live in the database so they survive new tabs and devices
+          const blocks = await sb.from("cue_blocks").select("blocked, blocked_name");
+          if (!blocks.error) {
+            (blocks.data || []).forEach((b) => {
+              if (!state.blockedGuests.some((x) => x.guestId === b.blocked)) {
+                state.blockedGuests.push({ key: b.blocked, guestId: b.blocked, profileId: "live-" + b.blocked, name: b.blocked_name || "Guest", at: Date.now() });
+              }
+            });
+            saveState(false);
+          }
+
+          // Publish first: the database only shows you guests in the room you're in
+          await sb.from("cue_room_presence").upsert(myPresenceRow());
+          if (seq !== connectSeq) return;
+
+          pgChannel = sb
+            .channel("cue-db-" + config.room + "-" + GUEST_ID)
+            .on("postgres_changes", { event: "*", schema: "public", table: "cue_room_presence", filter: "room_code=eq." + config.room }, (p) => handlePresence(p.new))
+            .on("postgres_changes", { event: "INSERT", schema: "public", table: "cue_signals", filter: "to_guest_id=eq." + GUEST_ID }, (p) => handleSignal(p.new))
+            .subscribe((st, err) => {
+              if (seq !== connectSeq) return;
+              if (st === "SUBSCRIBED") {
+                setStatus("live", `Signed in · Room “${config.room}”`);
+                fetchInitial(sb, seq).catch((e) => noteDbError(e));
+              } else if (st === "CHANNEL_ERROR" || st === "TIMED_OUT") {
+                setStatus("error", `Realtime ${st.toLowerCase().replace("_", " ")}${err && err.message ? ": " + err.message : ""}.`);
+              }
+            });
+          renderAll();
+        }
+
+        async function completeOnboarding(birthdate) {
+          if (!sb) throw new Error("Not connected yet — check your internet connection.");
+          let { data } = await sb.auth.getSession();
+          let session = data && data.session;
+          if (!session) {
+            const res = await sb.auth.signInAnonymously();
+            if (res.error) throw res.error;
+            session = res.data.session;
+          }
+          const ins = await sb.from("cue_profiles").insert({ id: session.user.id, birthdate });
+          if (ins.error && ins.error.code !== "23505") {
+            if (ins.error.code === "23514") throw new Error("Cue is only for adults 18 and over.");
+            throw ins.error;
+          }
+          await afterSignIn(session, connectSeq);
+        }
+
+        async function saveBlock(guestId, name) {
+          if (!sb || !authed || !guestId) return;
+          await sb.from("cue_blocks").upsert({ blocker: GUEST_ID, blocked: guestId, blocked_name: cleanStr(name, 24) });
+        }
+        async function removeBlock(guestId) {
+          if (!sb || !authed || !guestId) return;
+          await sb.from("cue_blocks").delete().eq("blocker", GUEST_ID).eq("blocked", guestId);
+        }
+
+        async function deleteAccount() {
+          if (!sb || !authed) throw new Error("You're not signed in.");
+          const res = await sb.rpc("delete_my_account");
+          if (res.error) throw res.error;
+          await sb.auth.signOut().catch(() => {});
         }
 
         function startLocalChannel() {
@@ -1741,8 +1982,10 @@ grant insert on public.cue_reports to anon, authenticated;`;
             disconnectSupabase();
             setStatus("local", `Room “${config.room}” · syncing between tabs of this browser only`);
           }
-          publishPresence();
-          transmit("hello", { from: GUEST_ID });
+          if (!sb) {
+            publishPresence();
+            transmit("hello", { from: GUEST_ID });
+          }
           onRosterChanged();
         }
 
@@ -1779,8 +2022,13 @@ grant insert on public.cue_reports to anon, authenticated;`;
           publishPresence,
           getConfig: () => ({ ...config }),
           getStatus: () => ({ status, detail: statusDetail, dbWarning }),
+          isAuthed: () => authed,
+          completeOnboarding,
+          saveBlock,
+          removeBlock,
+          deleteAccount,
           submitReport(row) {
-            if (!sb) return Promise.resolve({ stored: "local" });
+            if (!sb || !authed) return Promise.resolve({ stored: "local" });
             return sb
               .from("cue_reports")
               .insert(row)
@@ -1902,6 +2150,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
         const map = {
           local: { label: "Local", dot: "bg-amber-300/70", title: "Local / Multi-Tab Sync" },
           connecting: { label: "Linking", dot: "bg-sky-400 animate-pulse", title: "Connecting to Supabase…" },
+          signin: { label: "Join", dot: "bg-amber-300 animate-pulse", title: "Waiting for age confirmation" },
           live: { label: "Live", dot: "bg-emerald-400", title: "Supabase Realtime · Live" },
           error: { label: "Error", dot: "bg-rose-400", title: "Live Sync Error" }
         };
@@ -2425,7 +2674,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
                 </div>
                 <div>
                   <label class="block text-[11px] text-amber-200/70 mb-1">Age</label>
-                  <input id="my-age-input" type="number" min="18" max="99" value="${m.age}" class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
+                  <input id="my-age-input" type="number" min="18" max="99" value="${m.age}" ${state.myBirthdate ? 'readonly title="Set from your birthday"' : ""} class="w-full px-3 py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-xs text-amber-50" />
                 </div>
               </div>
 
@@ -2518,6 +2767,12 @@ grant insert on public.cue_reports to anon, authenticated;`;
                   : ""
               }
               <a href="${SUPPORT_URL}" target="_blank" rel="noopener" class="block w-full text-center py-2 rounded-xl bg-[#241A14] border border-amber-200/12 text-[11px] font-semibold text-[#E6B88A]">Contact Cue support</a>
+              ${
+                Live.isAuthed()
+                  ? `<button type="button" id="delete-account-btn" class="w-full py-2 rounded-xl bg-transparent border border-rose-400/30 text-[11px] font-semibold text-rose-300 hover:bg-rose-950/40">Delete my account</button>
+                     <p class="text-[10px] text-amber-200/40 text-center">Permanently removes your card, Cues, blocks and account.</p>`
+                  : ""
+              }
             </div>
           </div>
         `;
@@ -2749,6 +3004,57 @@ grant insert on public.cue_reports to anon, authenticated;`;
         }
       }
 
+      // ───────── Welcome / 18+ gate ─────────
+      function ageFromBirthdate(iso) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+        if (!m) return NaN;
+        const y = +m[1], mo = +m[2], d = +m[3];
+        const now = new Date(); // compare in UTC, same as the database
+        const Y = now.getUTCFullYear(), M = now.getUTCMonth() + 1, D = now.getUTCDate();
+        return Y - y - (M < mo || (M === mo && D < d) ? 1 : 0);
+      }
+
+      const AuthGate = {
+        show(view) {
+          const gate = document.getElementById("auth-gate");
+          const welcome = document.getElementById("auth-welcome");
+          const banned = document.getElementById("auth-banned");
+          const bd = document.getElementById("auth-birthdate");
+          if (bd && !bd.max) {
+            const t = new Date();
+            bd.max = `${t.getFullYear() - 18}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+            bd.min = "1920-01-01";
+          }
+          if (welcome) welcome.classList.toggle("hidden", view === "banned");
+          if (banned) banned.classList.toggle("hidden", view !== "banned");
+          if (gate) gate.classList.remove("hidden");
+        },
+        hide() {
+          const gate = document.getElementById("auth-gate");
+          if (gate) gate.classList.add("hidden");
+        },
+        error(msg) {
+          const el = document.getElementById("auth-error");
+          if (!el) return;
+          el.textContent = msg || "";
+          el.classList.toggle("hidden", !msg);
+        },
+        refreshButton() {
+          const bd = document.getElementById("auth-birthdate");
+          const agree = document.getElementById("auth-agree");
+          const btn = document.getElementById("auth-enter-btn");
+          const age = ageFromBirthdate(bd && bd.value);
+          if (bd && bd.value && Number.isFinite(age) && age < 18) {
+            AuthGate.error("Cue is only for adults 18 and over.");
+          } else if (bd && bd.value && (!Number.isFinite(age) || age > 105)) {
+            AuthGate.error("Please enter your real birthday.");
+          } else {
+            AuthGate.error("");
+          }
+          if (btn) btn.disabled = !(bd && bd.value && age >= 18 && age <= 105 && agree && agree.checked);
+        }
+      };
+
       // ───────── Report & Block ─────────
       const SUPPORT_URL = "https://github.com/mirwan-max/Cue./issues"; // swap for a support email/page before launch
       const REPORT_REASONS = [
@@ -2851,7 +3157,10 @@ grant insert on public.cue_reports to anon, authenticated;`;
         if (gl && gl.live && t.guestId && gl.peerGuestId === t.guestId) {
           Live.sendSignal(t.guestId, "ping", { greenlightId: gl.id, action: "close" });
         }
-        if (t.guestId) Live.sendSignal(t.guestId, "block", {});
+        if (t.guestId) {
+          Live.sendSignal(t.guestId, "block", {});
+          Live.saveBlock(t.guestId, t.name).catch(() => {});
+        }
         purgeGuest(t.guestId, t.profileId);
         saveState(false);
         renderAll();
@@ -2860,7 +3169,10 @@ grant insert on public.cue_reports to anon, authenticated;`;
       function unblock(key) {
         const b = state.blockedGuests.find((x) => x.key === key);
         state.blockedGuests = state.blockedGuests.filter((x) => x.key !== key);
-        if (b && b.guestId) Live.sendSignal(b.guestId, "unblock", {});
+        if (b && b.guestId) {
+          Live.sendSignal(b.guestId, "unblock", {});
+          Live.removeBlock(b.guestId).catch(() => {});
+        }
         saveState(false);
         renderAll();
         if (b) showToast(`${b.name} unblocked`);
@@ -3064,6 +3376,62 @@ grant insert on public.cue_reports to anon, authenticated;`;
           saveState(false);
           renderHeaderAndBadges();
           renderMainStage();
+          return;
+        }
+
+        // Welcome gate
+        if (target.id === "auth-enter-btn") {
+          const bd = document.getElementById("auth-birthdate");
+          const birthdate = bd ? bd.value : "";
+          if (!(ageFromBirthdate(birthdate) >= 18)) {
+            AuthGate.error("Cue is only for adults 18 and over.");
+            return;
+          }
+          target.disabled = true;
+          target.textContent = "Setting up…";
+          Live.completeOnboarding(birthdate)
+            .then(() => showToast("Welcome to Cue"))
+            .catch((e) => {
+              AuthGate.error((e && e.message) || "Something went wrong. Please try again.");
+              target.disabled = false;
+              target.textContent = "Enter Cue";
+            });
+          return;
+        }
+
+        // Delete account (tap twice to confirm)
+        if (target.id === "delete-account-btn") {
+          if (target.dataset.armed !== "1") {
+            target.dataset.armed = "1";
+            target.textContent = "Tap again to permanently delete";
+            target.classList.add("bg-rose-500/20");
+            setTimeout(() => {
+              if (target.isConnected && target.dataset.armed === "1") {
+                target.dataset.armed = "";
+                target.textContent = "Delete my account";
+                target.classList.remove("bg-rose-500/20");
+              }
+            }, 5000);
+            return;
+          }
+          target.disabled = true;
+          target.textContent = "Deleting…";
+          Live.deleteAccount()
+            .then(() => {
+              try {
+                Object.keys(window.localStorage)
+                  .filter((k) => k.startsWith("cue_app_state") || k.startsWith("cue-auth"))
+                  .forEach((k) => window.localStorage.removeItem(k));
+                window.sessionStorage.clear();
+              } catch (_e) {}
+              window.location.reload();
+            })
+            .catch((e) => {
+              target.disabled = false;
+              target.dataset.armed = "";
+              target.textContent = "Delete my account";
+              showToast("Couldn't delete: " + ((e && e.message) || "try again"));
+            });
           return;
         }
 
@@ -3444,7 +3812,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
             return;
           }
           if (nameEl && nameEl.value.trim()) state.myCard.name = nameEl.value.trim();
-          if (ageEl) {
+          if (ageEl && !state.myBirthdate) {
             const parsedAge = parseInt(ageEl.value, 10);
             if (!Number.isNaN(parsedAge) && parsedAge >= 18 && parsedAge <= 99) {
               state.myCard.age = parsedAge;
@@ -3486,7 +3854,7 @@ grant insert on public.cue_reports to anon, authenticated;`;
           }
           if (problem) return; // keep the last clean value on the card
           if (el.id === "my-name-input" && v) state.myCard.name = v.slice(0, 24);
-          if (el.id === "my-age-input") {
+          if (el.id === "my-age-input" && !state.myBirthdate) {
             const a = parseInt(v, 10);
             if (!Number.isNaN(a) && a >= 18 && a <= 99) state.myCard.age = a;
           }
@@ -3496,6 +3864,10 @@ grant insert on public.cue_reports to anon, authenticated;`;
           const prev = document.getElementById("my-preview-name");
           if (prev) prev.textContent = `${state.myCard.name}, ${state.myCard.age}`;
           saveState(true);
+        }
+
+        if (el.id === "auth-birthdate") {
+          AuthGate.refreshButton();
         }
 
         if (el.id === "sound-vol-slider") {
@@ -3533,6 +3905,9 @@ grant insert on public.cue_reports to anon, authenticated;`;
             })
             .catch((e) => showToast((e && e.message) || "Couldn't use that photo"));
           el.value = "";
+        }
+        if (el.id === "auth-agree") {
+          AuthGate.refreshButton();
         }
         if (el.id === "live-demo-toggle") {
           state.showDemo = Boolean(el.checked);
