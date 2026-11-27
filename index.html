@@ -256,8 +256,8 @@
       <div class="w-full rounded-t-3xl bg-[#1A130F] border-t border-amber-200/15 p-4 space-y-3 max-h-[82%] overflow-y-auto animate-float-in">
         <div class="flex items-center justify-between">
           <div>
-            <p class="text-[11px] uppercase tracking-wider text-amber-200/55 font-semibold">Live Venue</p>
-            <h2 class="font-display text-lg text-amber-50">Choose Room &amp; Presence</h2>
+            <p class="text-[11px] uppercase tracking-wider text-amber-200/55 font-semibold">Your place</p>
+            <h2 class="font-display text-lg text-amber-50">Where are you?</h2>
           </div>
           <button type="button" id="close-venue-sheet" class="px-3 py-1.5 rounded-xl bg-[#261C16] text-xs text-amber-100 hover:bg-[#32251D]">Done</button>
         </div>
@@ -993,7 +993,8 @@
         blockedGuests: [], // [{ key, guestId, profileId, name, at }]
         blockedBy: [], // guest ids that blocked this guest (they're hidden too)
         localReports: [], // reports saved while not connected to Supabase
-        myBirthdate: null // "YYYY-MM-DD" once the 18+ check is done
+        myBirthdate: null, // "YYYY-MM-DD" once the 18+ check is done
+        currentVenue: null // { id, name, kind, demo, canPost, expiresAt } — the real place you're checked in to
       };
 
       function cloneDefault() {
@@ -1068,8 +1069,23 @@
         }, 2600);
       }
 
+      const DEMO_VENUE = { id: "demo", name: "Cue Demo Café", neighborhood: "Demo room", vibe: "Sample guests, no real people" };
       function getVenueById(id) {
+        const cv = state.currentVenue;
+        if (cv && cv.id === id) {
+          return { id: cv.id, name: cv.name, neighborhood: cv.demo ? "Demo room" : placeKindLabel(cv.kind), vibe: "" };
+        }
+        if (id === "demo") return DEMO_VENUE;
         return VENUES.find((v) => v.id === id) || VENUES[0];
+      }
+      function placeKindLabel(kind) {
+        return (
+          {
+            cafe: "Café", coffee: "Coffee shop", bar: "Bar", pub: "Pub", restaurant: "Restaurant", ice_cream: "Dessert bar",
+            fast_food: "Quick bites", nightclub: "Club", biergarten: "Beer garden", food_court: "Food court",
+            library: "Library", coworking_space: "Co-working space", coworking: "Co-working space"
+          }[kind] || "Place"
+        );
       }
 
       function matchesFilters(profile) {
@@ -1098,7 +1114,7 @@
         const pool = [...liveGuestsInVenue(state.venueId), ...(state.showDemo !== false ? INITIAL_PROFILES : [])];
         return pool.filter(
           (p) =>
-            p.venueId === state.venueId &&
+            (p.live ? p.venueId === state.venueId : state.venueId === "demo" || p.venueId === state.venueId) &&
             !state.swipedIds.includes(p.id) &&
             !state.sentCues.some((c) => c.id === p.id) &&
             !(state.greenlight && state.greenlight.profile && state.greenlight.profile.id === p.id) &&
@@ -1113,13 +1129,13 @@
       }
 
       function getVisibleIncomingCues() {
-        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId && !isBlocked(c.fromGuestId, c.id));
+        const inVenue = state.incomingCues.filter((c) => (c.venueId === state.venueId || (state.venueId === "demo" && !c.live)) && !isBlocked(c.fromGuestId, c.id));
         if (!state.filters.mutualShield) return inVenue;
         return inVenue.filter((c) => matchesFilters(c));
       }
 
       function getShieldedIncomingCount() {
-        const inVenue = state.incomingCues.filter((c) => c.venueId === state.venueId && !isBlocked(c.fromGuestId, c.id));
+        const inVenue = state.incomingCues.filter((c) => (c.venueId === state.venueId || (state.venueId === "demo" && !c.live)) && !isBlocked(c.fromGuestId, c.id));
         if (!state.filters.mutualShield) return 0;
         return inVenue.filter((c) => !matchesFilters(c)).length;
       }
@@ -1430,7 +1446,173 @@ begin
 end
 $$;
 revoke all on function public.delete_my_account() from public, anon;
-grant execute on function public.delete_my_account() to authenticated;`;
+grant execute on function public.delete_my_account() to authenticated;
+
+-- ═══ Cue v3: real-place check-in (GPS + OpenStreetMap, verified by the database) ═══
+create extension if not exists http with schema extensions;
+
+alter table public.cue_profiles add column if not exists is_tester boolean not null default false;
+
+create table if not exists public.cue_venues (
+  id text primary key,              -- 'osm-node-123' / 'osm-way-456' / 'demo'
+  name text not null,
+  kind text not null,
+  lat double precision not null,
+  lng double precision not null,
+  is_demo boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.cue_checkins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  venue_id text not null references public.cue_venues(id),
+  checked_in_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+alter table public.cue_venues enable row level security;
+alter table public.cue_checkins enable row level security;
+revoke all on public.cue_venues, public.cue_checkins from anon;
+grant select on public.cue_venues, public.cue_checkins to authenticated;
+drop policy if exists "cue_venues_read" on public.cue_venues;
+create policy "cue_venues_read" on public.cue_venues for select to authenticated using (true);
+drop policy if exists "cue_checkins_own" on public.cue_checkins;
+create policy "cue_checkins_own" on public.cue_checkins for select to authenticated using (user_id = auth.uid());
+
+insert into public.cue_venues (id, name, kind, lat, lng, is_demo)
+values ('demo', 'Cue Demo Café', 'cafe', 0, 0, true)
+on conflict (id) do nothing;
+
+create or replace function public.cue_distance_m(lat1 float8, lng1 float8, lat2 float8, lng2 float8) returns float8
+language sql immutable as $$
+  select 2 * 6371000 * asin(sqrt(
+    power(sin(radians(lat2 - lat1) / 2), 2) +
+    cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2)
+  ))
+$$;
+
+create or replace function public.cue_checked_in_room() returns text
+language sql stable security definer set search_path = public as $$
+  select venue_id from public.cue_checkins where user_id = auth.uid() and expires_at > now()
+$$;
+
+create or replace function public.cue_can_post_in(room text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.cue_checkins c join public.cue_profiles p on p.id = c.user_id
+    where c.user_id = auth.uid() and c.venue_id = room and c.expires_at > now()
+      and not p.banned and (room <> 'demo' or p.is_tester)
+  )
+$$;
+
+-- Look a place up on OpenStreetMap (once), then confirm the person is actually there
+create or replace function public.check_in(p_venue text, p_lat float8, p_lng float8, p_accuracy float8)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  uid uuid := auth.uid();
+  m text[];
+  v public.cue_venues%rowtype;
+  resp record;
+  j jsonb; el jsonb;
+  vlat float8; vlng float8; vname text; vkind text;
+  dist float8;
+  tester boolean;
+  exp timestamptz := now() + interval '3 hours';
+begin
+  if uid is null then raise exception 'CUE_NOT_SIGNED_IN'; end if;
+  if not public.cue_can_act() then raise exception 'CUE_SUSPENDED'; end if;
+  select is_tester into tester from public.cue_profiles where id = uid;
+
+  if p_venue = 'demo' then
+    insert into public.cue_checkins (user_id, venue_id, checked_in_at, expires_at) values (uid, 'demo', now(), exp)
+      on conflict (user_id) do update set venue_id = 'demo', checked_in_at = now(), expires_at = exp;
+    return jsonb_build_object('room', 'demo', 'name', 'Cue Demo Café', 'kind', 'cafe', 'demo', true,
+      'can_post', coalesce(tester, false), 'expires_at', exp);
+  end if;
+
+  m := regexp_match(coalesce(p_venue, ''), '^osm-(node|way)-([0-9]{1,15})$');
+  if m is null then raise exception 'CUE_NOT_A_VENUE'; end if;
+  if p_lat is null or p_lng is null or p_lat not between -90 and 90 or p_lng not between -180 and 180 then
+    raise exception 'CUE_BAD_LOCATION';
+  end if;
+  if p_accuracy is null or p_accuracy > 200 then raise exception 'CUE_LOW_ACCURACY'; end if;
+
+  select * into v from public.cue_venues where id = p_venue;
+  if not found then
+    perform http_set_curlopt('CURLOPT_TIMEOUT', '10');
+    if m[1] = 'node' then
+      select * into resp from http_get('https://api.openstreetmap.org/api/0.6/node/' || m[2] || '.json');
+    else
+      select * into resp from http_get('https://api.openstreetmap.org/api/0.6/way/' || m[2] || '/full.json');
+    end if;
+    if resp.status <> 200 then raise exception 'CUE_LOOKUP_FAILED'; end if;
+    j := resp.content::jsonb;
+    select e into el from jsonb_array_elements(j->'elements') e where e->>'type' = m[1] and e->>'id' = m[2];
+    if el is null then raise exception 'CUE_NOT_A_VENUE'; end if;
+    if m[1] = 'node' then
+      vlat := (el->>'lat')::float8; vlng := (el->>'lon')::float8;
+    else
+      select avg((e->>'lat')::float8), avg((e->>'lon')::float8) into vlat, vlng
+      from jsonb_array_elements(j->'elements') e where e->>'type' = 'node';
+    end if;
+    vname := el->'tags'->>'name';
+    vkind := coalesce(el->'tags'->>'amenity', el->'tags'->>'shop', el->'tags'->>'office');
+    if vname is null or vlat is null or vlng is null or vkind is null or vkind not in
+      ('cafe','bar','pub','restaurant','ice_cream','fast_food','nightclub','biergarten','food_court',
+       'library','coworking_space','coffee','coworking') then
+      raise exception 'CUE_NOT_A_VENUE';
+    end if;
+    insert into public.cue_venues (id, name, kind, lat, lng) values (p_venue, left(vname, 80), vkind, vlat, vlng)
+      on conflict (id) do nothing;
+    select * into v from public.cue_venues where id = p_venue;
+  end if;
+
+  dist := public.cue_distance_m(p_lat, p_lng, v.lat, v.lng);
+  if dist > 150 + least(p_accuracy, 100) then raise exception 'CUE_TOO_FAR'; end if;
+
+  insert into public.cue_checkins (user_id, venue_id, checked_in_at, expires_at) values (uid, v.id, now(), exp)
+    on conflict (user_id) do update set venue_id = v.id, checked_in_at = now(), expires_at = exp;
+  return jsonb_build_object('room', v.id, 'name', v.name, 'kind', v.kind, 'demo', false, 'can_post', true,
+    'distance', round(dist), 'expires_at', exp);
+end
+$$;
+
+create or replace function public.cue_my_checkin() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('room', v.id, 'name', v.name, 'kind', v.kind, 'demo', v.is_demo,
+    'can_post', (not v.is_demo) or p.is_tester, 'expires_at', c.expires_at)
+  from public.cue_checkins c
+  join public.cue_venues v on v.id = c.venue_id
+  join public.cue_profiles p on p.id = c.user_id
+  where c.user_id = auth.uid() and c.expires_at > now()
+$$;
+
+create or replace function public.check_out() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.cue_room_presence where id = auth.uid()::text;
+  delete from public.cue_checkins where user_id = auth.uid();
+end
+$$;
+
+revoke all on function public.check_in(text, float8, float8, float8), public.cue_my_checkin(), public.check_out() from public, anon;
+grant execute on function public.check_in(text, float8, float8, float8), public.cue_my_checkin(), public.check_out() to authenticated;
+
+-- You can only post your card, or send Cues, in the place you're checked in to
+drop policy if exists "cue_presence_insert" on public.cue_room_presence;
+create policy "cue_presence_insert" on public.cue_room_presence for insert to authenticated
+  with check (id = auth.uid()::text and public.cue_can_act() and (card->>'age')::int = public.cue_my_age()
+    and public.cue_can_post_in(room_code));
+drop policy if exists "cue_presence_update" on public.cue_room_presence;
+create policy "cue_presence_update" on public.cue_room_presence for update to authenticated
+  using (id = auth.uid()::text)
+  with check (id = auth.uid()::text and public.cue_can_act() and (card->>'age')::int = public.cue_my_age()
+    and (public.cue_can_post_in(room_code) or available = false));
+drop policy if exists "cue_signals_insert" on public.cue_signals;
+create policy "cue_signals_insert" on public.cue_signals for insert to authenticated
+  with check (
+    from_guest_id = auth.uid()::text and public.cue_can_act()
+    and (signal_type in ('block', 'unblock')
+         or (room_code = public.cue_checked_in_room() and not public.cue_blocked_between(to_guest_id)))
+  );`;
 
       const LIVE_CONFIG_KEY = "cue_live_config_v1";
       // Your project (publishable keys are safe in browser code when RLS is on)
@@ -1622,6 +1804,7 @@ grant execute on function public.delete_my_account() to authenticated;`;
         let connectSeq = 0;
         let lastDeckSig = "";
         let authed = false;
+        let currentCheckin = null; // what the server says: { room, name, kind, demo, can_post, expires_at }
 
         function loadConfig() {
           const base = { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_KEY, room: "kohi-demo-1", enabled: true };
@@ -1668,7 +1851,7 @@ grant execute on function public.delete_my_account() to authenticated;`;
         }
 
         function publishPresence(availableOverride) {
-          if (sb && !authed) return;
+          if (sb && (!authed || !currentCheckin || !currentCheckin.can_post)) return;
           const row = myPresenceRow(availableOverride);
           transmit("presence", row);
           if (sb) {
@@ -1741,7 +1924,7 @@ grant execute on function public.delete_my_account() to authenticated;`;
             payload: payload || {},
             created_at: new Date().toISOString()
           };
-          if (sb && !authed) return;
+          if (sb && (!authed || !currentCheckin)) return;
           transmit("signal", row);
           if (sb) {
             sb.from("cue_signals")
@@ -1904,6 +2087,35 @@ grant execute on function public.delete_my_account() to authenticated;`;
             saveState(false);
           }
 
+          // Which real place are you checked in to? (the server decides, from GPS)
+          const ci = await sb.rpc("cue_my_checkin");
+          if (seq !== connectSeq) return;
+          currentCheckin = ci.data || null;
+          if (!currentCheckin) {
+            state.currentVenue = null;
+            saveState(false);
+            setStatus("checkin", "Check in to the place you're in to see who's here.");
+            renderAll();
+            Places.promptCheckIn();
+            return;
+          }
+          config.room = currentCheckin.room;
+          state.venueId = currentCheckin.room;
+          state.currentVenue = {
+            id: currentCheckin.room,
+            name: currentCheckin.name,
+            kind: currentCheckin.kind,
+            demo: Boolean(currentCheckin.demo),
+            canPost: Boolean(currentCheckin.can_post),
+            expiresAt: currentCheckin.expires_at
+          };
+          saveState(false);
+          if (!currentCheckin.can_post) {
+            setStatus("live", "Demo Café · sample guests only");
+            renderAll();
+            return;
+          }
+
           // Publish first: the database only shows you guests in the room you're in
           await sb.from("cue_room_presence").upsert(myPresenceRow());
           if (seq !== connectSeq) return;
@@ -1915,7 +2127,7 @@ grant execute on function public.delete_my_account() to authenticated;`;
             .subscribe((st, err) => {
               if (seq !== connectSeq) return;
               if (st === "SUBSCRIBED") {
-                setStatus("live", `Signed in · Room “${config.room}”`);
+                setStatus("live", `Checked in · ${currentCheckin.name}`);
                 fetchInitial(sb, seq).catch((e) => noteDbError(e));
               } else if (st === "CHANNEL_ERROR" || st === "TIMED_OUT") {
                 setStatus("error", `Realtime ${st.toLowerCase().replace("_", " ")}${err && err.message ? ": " + err.message : ""}.`);
@@ -1939,6 +2151,43 @@ grant execute on function public.delete_my_account() to authenticated;`;
             throw ins.error;
           }
           await afterSignIn(session, connectSeq);
+        }
+
+        function cueErrorCode(error) {
+          const msg = (error && error.message) || String(error || "");
+          const m = /CUE_[A-Z_]+/.exec(msg);
+          return m ? m[0] : msg;
+        }
+
+        async function checkIn(venueId, pos) {
+          if (!sb || !authed) throw new Error("NOT_READY");
+          const res = await sb.rpc("check_in", {
+            p_venue: venueId,
+            p_lat: pos ? pos.lat : null,
+            p_lng: pos ? pos.lng : null,
+            p_accuracy: pos ? pos.acc : null
+          });
+          if (res.error) throw new Error(cueErrorCode(res.error));
+          if (currentCheckin && currentCheckin.room !== res.data.room) {
+            await sb.from("cue_room_presence").update({ available: false, updated_at: new Date().toISOString() }).eq("id", GUEST_ID);
+          }
+          const sameRoom = currentCheckin && currentCheckin.room === res.data.room;
+          if (sameRoom) {
+            currentCheckin = { ...currentCheckin, expires_at: res.data.expires_at };
+            if (state.currentVenue) state.currentVenue.expiresAt = res.data.expires_at;
+            return res.data;
+          }
+          roster.clear();
+          await connectSupabase();
+          return res.data;
+        }
+
+        async function checkOut() {
+          if (!sb || !authed) return;
+          await sb.rpc("check_out");
+          currentCheckin = null;
+          roster.clear();
+          await connectSupabase();
         }
 
         async function saveBlock(guestId, name) {
@@ -2023,6 +2272,11 @@ grant execute on function public.delete_my_account() to authenticated;`;
           getConfig: () => ({ ...config }),
           getStatus: () => ({ status, detail: statusDetail, dbWarning }),
           isAuthed: () => authed,
+          usesSupabase: () => Boolean(sb) || Boolean(config.enabled && config.url && config.key),
+          getCheckin: () => currentCheckin,
+          checkIn,
+          checkOut,
+          reconnect: () => connectSupabase(),
           completeOnboarding,
           saveBlock,
           removeBlock,
@@ -2151,6 +2405,7 @@ grant execute on function public.delete_my_account() to authenticated;`;
           local: { label: "Local", dot: "bg-amber-300/70", title: "Local / Multi-Tab Sync" },
           connecting: { label: "Linking", dot: "bg-sky-400 animate-pulse", title: "Connecting to Supabase…" },
           signin: { label: "Join", dot: "bg-amber-300 animate-pulse", title: "Waiting for age confirmation" },
+          checkin: { label: "Check in", dot: "bg-amber-300 animate-pulse", title: "Not checked in to a place" },
           live: { label: "Live", dot: "bg-emerald-400", title: "Supabase Realtime · Live" },
           error: { label: "Error", dot: "bg-rose-400", title: "Live Sync Error" }
         };
@@ -2193,7 +2448,11 @@ grant execute on function public.delete_my_account() to authenticated;`;
         const sqlEl = document.getElementById("live-sql-text");
         if (urlEl) urlEl.value = cfg.url;
         if (keyEl) keyEl.value = cfg.key;
-        if (roomEl) roomEl.value = cfg.room;
+        if (roomEl) {
+          roomEl.value = cfg.room;
+          roomEl.readOnly = Live.usesSupabase() && Live.isAuthed();
+          roomEl.title = roomEl.readOnly ? "Set automatically by where you check in" : "";
+        }
         if (demoEl) demoEl.checked = state.showDemo !== false;
         if (sqlEl && !sqlEl.value) sqlEl.value = CUE_SQL;
         renderLiveStatus();
@@ -2217,7 +2476,7 @@ grant execute on function public.delete_my_account() to authenticated;`;
 
       function renderHeaderAndBadges() {
         const venue = getVenueById(state.venueId);
-        const demoCount = state.showDemo !== false ? INITIAL_PROFILES.filter((p) => p.venueId === state.venueId).length : 0;
+        const demoCount = state.showDemo !== false ? INITIAL_PROFILES.filter((p) => state.venueId === "demo" || p.venueId === state.venueId).length : 0;
         const roomCount = demoCount + liveGuestsInVenue(state.venueId).length + (state.available ? 1 : 0);
 
         const vName = document.getElementById("header-venue-name");
@@ -2226,11 +2485,14 @@ grant execute on function public.delete_my_account() to authenticated;`;
         const ping = document.getElementById("availability-ping");
         const fDot = document.getElementById("filter-active-dot");
 
-        if (vName) vName.textContent = venue.name;
+        const needsCheckin = Live && Live.usesSupabase() && Live.isAuthed() && !Live.getCheckin();
+        if (vName) vName.textContent = needsCheckin ? "Tap to check in" : venue.name;
         if (vSub) {
-          vSub.textContent = state.available
-            ? `Open to approach · ${roomCount} in room`
-            : `Invisible mode · ${roomCount} in room`;
+          vSub.textContent = needsCheckin
+            ? "Find the place you're in"
+            : state.available
+              ? `Open to approach · ${roomCount} in room`
+              : `Invisible mode · ${roomCount} in room`;
         }
         if (dot && ping) {
           if (state.available) {
@@ -2308,6 +2570,19 @@ grant execute on function public.delete_my_account() to authenticated;`;
             }).join("")}
           </div>
         `;
+
+        if (Live.usesSupabase() && Live.isAuthed() && !Live.getCheckin()) {
+          html += `
+            <div class="rounded-3xl bg-[#1D1510] border border-amber-200/12 p-6 text-center space-y-3 my-4">
+              <div class="mx-auto w-14 h-14 rounded-full border-2 border-[#E6B88A]/60 flex items-center justify-center text-2xl">📍</div>
+              <p class="font-display text-xl text-amber-50">Where are you?</p>
+              <p class="text-xs text-amber-200/65 leading-relaxed">Check in to the café or bar you're in to see who's open to a hello there. Cue only shows people in the same place as you.</p>
+              <button type="button" id="open-places-btn" class="px-4 py-2.5 rounded-2xl bg-[#E6B88A] text-[#0D0A09] text-xs font-bold">Find my place</button>
+            </div>
+          `;
+          container.innerHTML = html;
+          return;
+        }
 
         if (!state.available) {
           html += `
@@ -2823,6 +3098,10 @@ grant execute on function public.delete_my_account() to authenticated;`;
             : "px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-200 border-amber-300/25 border";
         }
         if (!list) return;
+        if (Live && Live.usesSupabase() && Live.isAuthed()) {
+          list.innerHTML = renderPlacePicker();
+          return;
+        }
         list.innerHTML = VENUES.map((v) => {
           const active = v.id === state.venueId;
           const liveCount = liveGuestsInVenue(v.id).length;
@@ -3002,6 +3281,253 @@ grant execute on function public.delete_my_account() to authenticated;`;
           renderMainStage();
           showToast(`Discreet Cue sent to ${person.name}`);
         }
+      }
+
+      // ───────── Real places: GPS + OpenStreetMap ─────────
+      const Places = (() => {
+        // Free OpenStreetMap search servers; we ask all at once and use the first answer
+        const ENDPOINTS = [
+          "https://overpass.kumi.systems/api/interpreter",
+          "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+          "https://overpass-api.de/api/interpreter"
+        ];
+        const RADIUS_M = 150;
+        let st = { phase: "idle", error: "", pos: null, posAt: 0, results: [], busyId: "" };
+
+        function distanceM(lat1, lng1, lat2, lng2) {
+          const R = 6371000, rad = Math.PI / 180;
+          const a = Math.sin(((lat2 - lat1) * rad) / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lng2 - lng1) * rad) / 2) ** 2;
+          return 2 * R * Math.asin(Math.sqrt(a));
+        }
+
+        function locate() {
+          return new Promise((resolve, reject) => {
+            if (!navigator.geolocation) return reject(new Error("NO_GEO"));
+            navigator.geolocation.getCurrentPosition(
+              (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 999) }),
+              (e) => reject(new Error(e && e.code === 1 ? "DENIED" : e && e.code === 3 ? "TIMEOUT" : "UNAVAILABLE")),
+              { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
+            );
+          });
+        }
+
+        function overpassQuery(pos) {
+          const at = `(around:${RADIUS_M},${pos.lat.toFixed(6)},${pos.lng.toFixed(6)})`;
+          return (
+            `[out:json][timeout:15];(` +
+            `nwr${at}["amenity"~"^(cafe|bar|pub|restaurant|ice_cream|fast_food|nightclub|biergarten|food_court|library|coworking_space)$"]["name"];` +
+            `nwr${at}["shop"="coffee"]["name"];` +
+            `nwr${at}["office"="coworking"]["name"];` +
+            `);out center 60;`
+          );
+        }
+
+        async function askOne(url, q, signal) {
+          const r = await fetch(url, {
+            method: "POST",
+            body: "data=" + encodeURIComponent(q),
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            signal
+          });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          const j = await r.json();
+          if (!j || !Array.isArray(j.elements)) throw new Error("Bad response");
+          return j.elements;
+        }
+
+        async function search(pos) {
+          const q = overpassQuery(pos);
+          const ctrls = ENDPOINTS.map(() => new AbortController());
+          const timer = setTimeout(() => ctrls.forEach((c) => c.abort()), 20000);
+          try {
+            const els = await Promise.any(ENDPOINTS.map((u, i) => askOne(u, q, ctrls[i].signal)));
+            ctrls.forEach((c) => c.abort());
+            const seen = new Set();
+            return els
+              .filter((e) => e.type === "node" || e.type === "way")
+              .map((e) => {
+                const t = e.tags || {};
+                const lat = e.lat != null ? e.lat : e.center && e.center.lat;
+                const lng = e.lon != null ? e.lon : e.center && e.center.lon;
+                return {
+                  id: `osm-${e.type}-${e.id}`,
+                  name: cleanStr(t.name, 80),
+                  kind: t.amenity || t.shop || t.office || "place",
+                  dist: Number.isFinite(lat) && Number.isFinite(lng) ? distanceM(pos.lat, pos.lng, lat, lng) : Infinity
+                };
+              })
+              .filter((p) => p.name && Number.isFinite(p.dist) && !seen.has(p.id) && seen.add(p.id))
+              .sort((a, b) => a.dist - b.dist)
+              .slice(0, 15);
+          } catch (_e) {
+            throw new Error("SEARCH_FAILED");
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        function friendly(code) {
+          return (
+            {
+              DENIED: "Location is off for Cue. Allow location for this site in your browser settings, then tap Scan again.",
+              TIMEOUT: "Couldn't get a GPS fix. Step near a window or the entrance, then tap Scan again.",
+              UNAVAILABLE: "Couldn't get your location right now. Tap Scan again in a moment.",
+              NO_GEO: "This browser can't share its location.",
+              SEARCH_FAILED: "The map service is busy. Tap Scan again in a moment.",
+              CUE_TOO_FAR: "You don't seem to be inside that place yet. Move closer, then try again.",
+              CUE_LOW_ACCURACY: "Your GPS is too vague right now. Step near a window or the entrance and try again.",
+              CUE_BAD_LOCATION: "Your location didn't come through. Tap Scan again.",
+              CUE_NOT_A_VENUE: "That place can't be used for Cue.",
+              CUE_LOOKUP_FAILED: "Couldn't confirm that place on the map. Try again in a moment.",
+              CUE_SUSPENDED: "This account is suspended.",
+              NOT_READY: "Still connecting. Try again in a second."
+            }[code] || "Something went wrong. Please try again."
+          );
+        }
+
+        function refresh() {
+          renderVenueSheet();
+          renderHeaderAndBadges();
+        }
+
+        async function scan() {
+          st = { ...st, phase: "locating", error: "", results: [] };
+          refresh();
+          try {
+            const pos = await locate();
+            st.pos = pos;
+            st.posAt = Date.now();
+            st.phase = "searching";
+            refresh();
+            st.results = await search(pos);
+            st.phase = "ready";
+          } catch (e) {
+            st.phase = "error";
+            st.error = friendly(e.message);
+          }
+          refresh();
+        }
+
+        async function checkIn(id) {
+          if (st.busyId) return;
+          st.busyId = id;
+          st.error = "";
+          refresh();
+          try {
+            let pos = null;
+            if (id !== "demo") {
+              pos = st.pos && Date.now() - st.posAt < 120000 ? st.pos : await locate();
+              st.pos = pos;
+              st.posAt = Date.now();
+            }
+            const res = await Live.checkIn(id, pos);
+            closeSheet("venue-sheet");
+            showToast(res.demo ? "You're in the Demo Café with sample guests" : `Checked in at ${res.name}`);
+          } catch (e) {
+            st.error = friendly(e.message);
+          } finally {
+            st.busyId = "";
+            refresh();
+          }
+        }
+
+        // Every few minutes (and when you come back to the app), confirm you're still there
+        async function recheck() {
+          const ci = Live.getCheckin();
+          if (!ci || document.visibilityState !== "visible") return;
+          if (Date.parse(ci.expires_at) < Date.now()) {
+            Live.reconnect();
+            return;
+          }
+          if (ci.demo) return;
+          let pos;
+          try {
+            pos = await locate();
+          } catch (_e) {
+            return; // no fix right now; try again next time
+          }
+          try {
+            await Live.checkIn(ci.room, pos);
+          } catch (e) {
+            if (e.message === "CUE_TOO_FAR") {
+              await Live.checkOut();
+              showToast(`You've left ${ci.name}, so you're checked out`);
+            }
+          }
+        }
+
+        function promptCheckIn() {
+          const sheet = document.getElementById("venue-sheet");
+          if (sheet && sheet.classList.contains("hidden")) openSheet("venue-sheet");
+          if (st.phase === "idle" || st.phase === "error") scan();
+          else refresh();
+        }
+
+        setInterval(recheck, 4 * 60 * 1000);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") recheck();
+        });
+
+        return { scan, checkIn, recheck, promptCheckIn, state: () => st };
+      })();
+
+      function renderPlacePicker() {
+        const st = Places.state();
+        const ci = Live.getCheckin();
+        const until = ci && ci.expires_at ? new Date(ci.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+        let html = "";
+        if (ci) {
+          html += `<div class="p-3 rounded-2xl bg-emerald-950/35 border border-emerald-400/25 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-[10px] uppercase tracking-wider font-bold text-emerald-300">Checked in</p>
+              <p class="text-sm font-semibold text-amber-50 truncate">${escapeHtml(ci.name)}</p>
+              <p class="text-[11px] text-emerald-100/70">${ci.demo ? "Sample guests only" : escapeHtml(placeKindLabel(ci.kind))}${until ? " · until " + escapeHtml(until) : ""}</p>
+            </div>
+            <button type="button" id="checkout-btn" class="shrink-0 px-3 py-1.5 rounded-xl bg-[#261C16] border border-amber-200/12 text-[11px] font-semibold text-amber-100">Check out</button>
+          </div>`;
+        }
+        html += `<div class="flex items-center justify-between pt-1">
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-amber-200/55">Places around you</p>
+          <button type="button" id="places-scan-btn" class="text-[11px] font-semibold text-[#E6B88A] disabled:opacity-40" ${st.phase === "locating" || st.phase === "searching" ? "disabled" : ""}>↻ Scan again</button>
+        </div>`;
+        if (st.phase === "locating" || st.phase === "searching" || st.phase === "idle") {
+          html += `<div class="p-4 rounded-2xl bg-[#211813] border border-amber-200/10 text-center">
+            <p class="text-xs text-amber-100 animate-pulse">${st.phase === "searching" ? "Looking for cafés and bars around you…" : "Finding your location…"}</p>
+            <p class="text-[10px] text-amber-200/45 mt-1">Allow location if your phone asks.</p>
+          </div>`;
+        } else if (st.phase === "ready" && st.results.length === 0) {
+          html += `<div class="p-4 rounded-2xl bg-[#211813] border border-amber-200/10 text-center space-y-1">
+            <p class="text-xs text-amber-100">No cafés, bars or restaurants found within 150 m.</p>
+            <p class="text-[10px] text-amber-200/50">Cue works inside a place. If yours is missing, it may not be on OpenStreetMap yet.</p>
+          </div>`;
+        }
+        if (st.error) {
+          html += `<p class="text-[11px] font-medium text-rose-300 px-1">${escapeHtml(st.error)}</p>`;
+        }
+        if (st.results.length) {
+          html += st.results
+            .map((p) => {
+              const here = ci && ci.room === p.id;
+              const busy = st.busyId === p.id;
+              return `<button type="button" data-checkin-venue="${escapeHtml(p.id)}" ${here || st.busyId ? "disabled" : ""} class="w-full text-left p-3 rounded-2xl border transition flex items-center justify-between gap-2 ${
+                here ? "bg-[#2A1E17] border-emerald-400/40" : "bg-[#211813] hover:bg-[#271C16] border-amber-200/10"
+              } disabled:cursor-default">
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold text-amber-50 truncate">${escapeHtml(p.name)}</span>
+                  <span class="block text-[11px] text-amber-200/60">${escapeHtml(placeKindLabel(p.kind))} · ~${Math.max(5, Math.round(p.dist / 5) * 5)} m</span>
+                </span>
+                <span class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold ${here ? "bg-emerald-400/20 text-emerald-300" : "bg-[#E6B88A] text-[#0D0A09]"}">${here ? "You're here" : busy ? "Checking…" : "Check in"}</span>
+              </button>`;
+            })
+            .join("");
+        }
+        const demoHere = ci && ci.demo;
+        html += `<button type="button" data-checkin-venue="demo" ${demoHere || st.busyId ? "disabled" : ""} class="w-full text-left p-3 rounded-2xl border border-dashed border-amber-200/20 bg-transparent hover:bg-[#211813] transition disabled:opacity-60">
+          <span class="block text-xs font-semibold text-amber-100">${demoHere ? "You're in the Demo Café" : st.busyId === "demo" ? "Opening…" : "Not at a café? Try the Demo Café"}</span>
+          <span class="block text-[11px] text-amber-200/55">Explore Cue with sample guests. No real people.</span>
+        </button>
+        <p class="text-[10px] text-amber-200/45 text-center px-2 leading-relaxed">Your location is only used to confirm you're inside. It's never stored or shown to anyone.</p>`;
+        return html;
       }
 
       // ───────── Welcome / 18+ gate ─────────
@@ -3506,9 +4032,26 @@ grant execute on function public.delete_my_account() to authenticated;`;
         }
 
         // Top bar sheets
-        if (target.id === "venue-switcher-btn") {
-          renderVenueSheet();
-          openSheet("venue-sheet");
+        if (target.id === "venue-switcher-btn" || target.id === "open-places-btn") {
+          if (Live.usesSupabase() && Live.isAuthed()) {
+            Places.promptCheckIn();
+          } else {
+            renderVenueSheet();
+            openSheet("venue-sheet");
+          }
+          return;
+        }
+        if (target.id === "places-scan-btn") {
+          Places.scan();
+          return;
+        }
+        if (target.dataset.checkinVenue) {
+          Places.checkIn(target.dataset.checkinVenue);
+          return;
+        }
+        if (target.id === "checkout-btn") {
+          const ci = Live.getCheckin();
+          Live.checkOut().then(() => showToast(ci ? `Checked out of ${ci.name}` : "Checked out"));
           return;
         }
         if (target.id === "close-venue-sheet") {

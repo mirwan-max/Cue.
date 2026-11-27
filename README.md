@@ -16,6 +16,14 @@ Without Supabase, tabs in the same browser still sync locally (BroadcastChannel)
 2. On one of them, change **My Card** to a different guest and tap **Save Live Card**. In **Live Sync**, turn off **Show Demo Guests**.
 3. Send a Cue from one device and approve it in the other device's Inbox. Both get the Greenlight, the 15-minute pass and synced pings.
 
+## Real places (GPS check-in)
+
+- Cue gets the phone's GPS position and lists named cafés, bars, restaurants, coffee shops, libraries and co-working spaces within 150 m. The list comes from OpenStreetMap (free Overpass servers, queried in parallel).
+- **The server checks every check-in.** `check_in()` looks the place up on OpenStreetMap once and caches it in `cue_venues`. It then accepts the check-in only if the phone is within 150 m (plus up to 100 m of GPS error). Each place becomes its own room (`osm-node-…` / `osm-way-…`).
+- Check-ins last 3 hours. The app re-checks the location every few minutes, renews the check-in while you're there, and checks you out when you leave.
+- Guests can only post a card, or send Cues, in the place they're checked in to. Coordinates are never stored.
+- **Demo Café** (`demo`): anyone can browse the sample guests. Only accounts with `cue_profiles.is_tester = true` can appear there as real people, which is useful for two-phone testing away from a café.
+
 ## Accounts & access
 
 - **Sign-in:** one tap ("Enter Cue") creates a private Supabase account on that device (anonymous sign-in, which must be enabled under Authentication → Sign In / Providers). No email or password yet.
@@ -264,6 +272,172 @@ end
 $$;
 revoke all on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+-- ═══ Cue v3: real-place check-in (GPS + OpenStreetMap, verified by the database) ═══
+create extension if not exists http with schema extensions;
+
+alter table public.cue_profiles add column if not exists is_tester boolean not null default false;
+
+create table if not exists public.cue_venues (
+  id text primary key,              -- 'osm-node-123' / 'osm-way-456' / 'demo'
+  name text not null,
+  kind text not null,
+  lat double precision not null,
+  lng double precision not null,
+  is_demo boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.cue_checkins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  venue_id text not null references public.cue_venues(id),
+  checked_in_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+alter table public.cue_venues enable row level security;
+alter table public.cue_checkins enable row level security;
+revoke all on public.cue_venues, public.cue_checkins from anon;
+grant select on public.cue_venues, public.cue_checkins to authenticated;
+drop policy if exists "cue_venues_read" on public.cue_venues;
+create policy "cue_venues_read" on public.cue_venues for select to authenticated using (true);
+drop policy if exists "cue_checkins_own" on public.cue_checkins;
+create policy "cue_checkins_own" on public.cue_checkins for select to authenticated using (user_id = auth.uid());
+
+insert into public.cue_venues (id, name, kind, lat, lng, is_demo)
+values ('demo', 'Cue Demo Café', 'cafe', 0, 0, true)
+on conflict (id) do nothing;
+
+create or replace function public.cue_distance_m(lat1 float8, lng1 float8, lat2 float8, lng2 float8) returns float8
+language sql immutable as $$
+  select 2 * 6371000 * asin(sqrt(
+    power(sin(radians(lat2 - lat1) / 2), 2) +
+    cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2)
+  ))
+$$;
+
+create or replace function public.cue_checked_in_room() returns text
+language sql stable security definer set search_path = public as $$
+  select venue_id from public.cue_checkins where user_id = auth.uid() and expires_at > now()
+$$;
+
+create or replace function public.cue_can_post_in(room text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.cue_checkins c join public.cue_profiles p on p.id = c.user_id
+    where c.user_id = auth.uid() and c.venue_id = room and c.expires_at > now()
+      and not p.banned and (room <> 'demo' or p.is_tester)
+  )
+$$;
+
+-- Look a place up on OpenStreetMap (once), then confirm the person is actually there
+create or replace function public.check_in(p_venue text, p_lat float8, p_lng float8, p_accuracy float8)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  uid uuid := auth.uid();
+  m text[];
+  v public.cue_venues%rowtype;
+  resp record;
+  j jsonb; el jsonb;
+  vlat float8; vlng float8; vname text; vkind text;
+  dist float8;
+  tester boolean;
+  exp timestamptz := now() + interval '3 hours';
+begin
+  if uid is null then raise exception 'CUE_NOT_SIGNED_IN'; end if;
+  if not public.cue_can_act() then raise exception 'CUE_SUSPENDED'; end if;
+  select is_tester into tester from public.cue_profiles where id = uid;
+
+  if p_venue = 'demo' then
+    insert into public.cue_checkins (user_id, venue_id, checked_in_at, expires_at) values (uid, 'demo', now(), exp)
+      on conflict (user_id) do update set venue_id = 'demo', checked_in_at = now(), expires_at = exp;
+    return jsonb_build_object('room', 'demo', 'name', 'Cue Demo Café', 'kind', 'cafe', 'demo', true,
+      'can_post', coalesce(tester, false), 'expires_at', exp);
+  end if;
+
+  m := regexp_match(coalesce(p_venue, ''), '^osm-(node|way)-([0-9]{1,15})$');
+  if m is null then raise exception 'CUE_NOT_A_VENUE'; end if;
+  if p_lat is null or p_lng is null or p_lat not between -90 and 90 or p_lng not between -180 and 180 then
+    raise exception 'CUE_BAD_LOCATION';
+  end if;
+  if p_accuracy is null or p_accuracy > 200 then raise exception 'CUE_LOW_ACCURACY'; end if;
+
+  select * into v from public.cue_venues where id = p_venue;
+  if not found then
+    perform http_set_curlopt('CURLOPT_TIMEOUT', '10');
+    if m[1] = 'node' then
+      select * into resp from http_get('https://api.openstreetmap.org/api/0.6/node/' || m[2] || '.json');
+    else
+      select * into resp from http_get('https://api.openstreetmap.org/api/0.6/way/' || m[2] || '/full.json');
+    end if;
+    if resp.status <> 200 then raise exception 'CUE_LOOKUP_FAILED'; end if;
+    j := resp.content::jsonb;
+    select e into el from jsonb_array_elements(j->'elements') e where e->>'type' = m[1] and e->>'id' = m[2];
+    if el is null then raise exception 'CUE_NOT_A_VENUE'; end if;
+    if m[1] = 'node' then
+      vlat := (el->>'lat')::float8; vlng := (el->>'lon')::float8;
+    else
+      select avg((e->>'lat')::float8), avg((e->>'lon')::float8) into vlat, vlng
+      from jsonb_array_elements(j->'elements') e where e->>'type' = 'node';
+    end if;
+    vname := el->'tags'->>'name';
+    vkind := coalesce(el->'tags'->>'amenity', el->'tags'->>'shop', el->'tags'->>'office');
+    if vname is null or vlat is null or vlng is null or vkind is null or vkind not in
+      ('cafe','bar','pub','restaurant','ice_cream','fast_food','nightclub','biergarten','food_court',
+       'library','coworking_space','coffee','coworking') then
+      raise exception 'CUE_NOT_A_VENUE';
+    end if;
+    insert into public.cue_venues (id, name, kind, lat, lng) values (p_venue, left(vname, 80), vkind, vlat, vlng)
+      on conflict (id) do nothing;
+    select * into v from public.cue_venues where id = p_venue;
+  end if;
+
+  dist := public.cue_distance_m(p_lat, p_lng, v.lat, v.lng);
+  if dist > 150 + least(p_accuracy, 100) then raise exception 'CUE_TOO_FAR'; end if;
+
+  insert into public.cue_checkins (user_id, venue_id, checked_in_at, expires_at) values (uid, v.id, now(), exp)
+    on conflict (user_id) do update set venue_id = v.id, checked_in_at = now(), expires_at = exp;
+  return jsonb_build_object('room', v.id, 'name', v.name, 'kind', v.kind, 'demo', false, 'can_post', true,
+    'distance', round(dist), 'expires_at', exp);
+end
+$$;
+
+create or replace function public.cue_my_checkin() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('room', v.id, 'name', v.name, 'kind', v.kind, 'demo', v.is_demo,
+    'can_post', (not v.is_demo) or p.is_tester, 'expires_at', c.expires_at)
+  from public.cue_checkins c
+  join public.cue_venues v on v.id = c.venue_id
+  join public.cue_profiles p on p.id = c.user_id
+  where c.user_id = auth.uid() and c.expires_at > now()
+$$;
+
+create or replace function public.check_out() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.cue_room_presence where id = auth.uid()::text;
+  delete from public.cue_checkins where user_id = auth.uid();
+end
+$$;
+
+revoke all on function public.check_in(text, float8, float8, float8), public.cue_my_checkin(), public.check_out() from public, anon;
+grant execute on function public.check_in(text, float8, float8, float8), public.cue_my_checkin(), public.check_out() to authenticated;
+
+-- You can only post your card, or send Cues, in the place you're checked in to
+drop policy if exists "cue_presence_insert" on public.cue_room_presence;
+create policy "cue_presence_insert" on public.cue_room_presence for insert to authenticated
+  with check (id = auth.uid()::text and public.cue_can_act() and (card->>'age')::int = public.cue_my_age()
+    and public.cue_can_post_in(room_code));
+drop policy if exists "cue_presence_update" on public.cue_room_presence;
+create policy "cue_presence_update" on public.cue_room_presence for update to authenticated
+  using (id = auth.uid()::text)
+  with check (id = auth.uid()::text and public.cue_can_act() and (card->>'age')::int = public.cue_my_age()
+    and (public.cue_can_post_in(room_code) or available = false));
+drop policy if exists "cue_signals_insert" on public.cue_signals;
+create policy "cue_signals_insert" on public.cue_signals for insert to authenticated
+  with check (
+    from_guest_id = auth.uid()::text and public.cue_can_act()
+    and (signal_type in ('block', 'unblock')
+         or (room_code = public.cue_checked_in_room() and not public.cue_blocked_between(to_guest_id)))
+  );
 ```
 
 > The policies are fully open so you can prototype. Tighten Row Level Security before any public launch.
